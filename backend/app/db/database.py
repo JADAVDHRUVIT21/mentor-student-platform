@@ -1,3 +1,4 @@
+
 import ssl
 from collections.abc import AsyncGenerator
 
@@ -10,15 +11,33 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.config import settings
 
+
+# Database connection arguments
 connect_args = {
     "timeout": 10,
     "command_timeout": 30,
 }
 
+
+# Secure SSL configuration for Supabase
 if settings.DATABASE_SSL:
-    connect_args["ssl"] = ssl.create_default_context()
+
+    ssl_context = ssl.create_default_context()
+
+    certificate_path = settings.database_ssl_ca_path
+
+    if certificate_path is not None:
+        ssl_context.load_verify_locations(
+            cafile=str(certificate_path)
+        )
+
+    ssl_context.check_hostname = True
+    ssl_context.verify_mode = ssl.CERT_REQUIRED
+
+    connect_args["ssl"] = ssl_context
 
 
+# Create asynchronous SQLAlchemy engine
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
@@ -32,6 +51,7 @@ engine = create_async_engine(
 )
 
 
+# Asynchronous database session factory
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
     class_=AsyncSession,
@@ -40,6 +60,7 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 
+# Database session dependency
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
     async with AsyncSessionLocal() as session:
@@ -51,13 +72,17 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             raise
 
 
+# Database health check
 async def check_database_connection() -> bool:
 
     async with engine.connect() as connection:
-        result = await connection.execute(text("SELECT 1"))
+        result = await connection.execute(
+            text("SELECT 1")
+        )
 
         return result.scalar_one() == 1
 
 
+# Close database connections
 async def close_database_connection() -> None:
     await engine.dispose()
