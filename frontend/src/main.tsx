@@ -10,10 +10,26 @@ import {
   initializeAuthentication,
 } from "./lib/authSession";
 
+import {
+  initializeTheme,
+} from "./lib/themeManager";
+
 import useAuthStore, {
   getAuthGeneration,
   isLogoutInProgress,
 } from "./stores/authStore";
+
+/* ==========================================
+   Initialize Application Theme
+========================================== */
+
+try {
+  initializeTheme();
+} catch {
+  console.error(
+    "Application theme initialization failed.",
+  );
+}
 
 /* ==========================================
    Application Root

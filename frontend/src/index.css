@@ -1,111 +1,590 @@
+@import "tailwindcss";
+
+/* ==========================================
+   Tailwind CSS Theme Configuration
+========================================== */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-background: var(--app-background);
+  --color-foreground: var(--app-foreground);
+
+  --color-surface: var(--app-surface);
+  --color-surface-secondary: var(--app-surface-secondary);
+  --color-surface-hover: var(--app-surface-hover);
+
+  --color-primary: var(--app-primary);
+  --color-primary-hover: var(--app-primary-hover);
+  --color-primary-soft: var(--app-primary-soft);
+  --color-primary-foreground: var(--app-primary-foreground);
+
+  --color-muted: var(--app-muted);
+  --color-muted-foreground: var(--app-muted-foreground);
+
+  --color-border: var(--app-border);
+  --color-input: var(--app-input);
+  --color-ring: var(--app-ring);
+
+  --color-success: var(--app-success);
+  --color-success-soft: var(--app-success-soft);
+
+  --color-warning: var(--app-warning);
+  --color-warning-soft: var(--app-warning-soft);
+
+  --color-danger: var(--app-danger);
+  --color-danger-soft: var(--app-danger-soft);
+
+  --color-info: var(--app-info);
+  --color-info-soft: var(--app-info-soft);
+
+  --font-sans: var(--app-font-sans);
+  --font-mono: var(--app-font-mono);
+
+  --radius-control: 10px;
+  --radius-panel: 16px;
+  --radius-window: 24px;
+
+  --shadow-soft: var(--app-shadow-soft);
+  --shadow-card: var(--app-shadow-card);
+  --shadow-floating: var(--app-shadow-floating);
+}
+
+/* ==========================================
+   Light Theme
+========================================== */
+
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+  color-scheme: light;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+  --app-background: #f5f5f7;
+  --app-foreground: #1d1d1f;
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  --app-surface: #ffffff;
+  --app-surface-secondary: #f2f2f7;
+  --app-surface-hover: #eaeaef;
 
-  @media (max-width: 1024px) {
+  --app-primary: #0071e3;
+  --app-primary-hover: #005bbd;
+  --app-primary-soft: rgba(0, 122, 255, 0.10);
+  --app-primary-foreground: #ffffff;
+
+  --app-muted: #f2f2f7;
+  --app-muted-foreground: #6e6e73;
+
+  --app-border: #dedee5;
+  --app-input: #c7c7cc;
+  --app-ring: #0071e3;
+
+  --app-success: #187a38;
+  --app-success-soft: rgba(52, 199, 89, 0.12);
+
+  --app-warning: #995700;
+  --app-warning-soft: rgba(255, 149, 0, 0.12);
+
+  --app-danger: #c9252d;
+  --app-danger-soft: rgba(255, 59, 48, 0.10);
+
+  --app-info: #0066cc;
+  --app-info-soft: rgba(0, 122, 255, 0.10);
+
+  --app-glass: rgba(255, 255, 255, 0.78);
+  --app-glass-border: rgba(0, 0, 0, 0.08);
+
+  --app-overlay: rgba(0, 0, 0, 0.40);
+
+  --app-scrollbar: #c7c7cc;
+  --app-scrollbar-hover: #a1a1aa;
+
+  --app-shadow-soft:
+    0 2px 8px rgba(0, 0, 0, 0.04);
+
+  --app-shadow-card:
+    0 4px 16px rgba(0, 0, 0, 0.05),
+    0 1px 3px rgba(0, 0, 0, 0.03);
+
+  --app-shadow-floating:
+    0 16px 48px rgba(0, 0, 0, 0.12),
+    0 4px 12px rgba(0, 0, 0, 0.06);
+
+  /* Typography */
+
+  --app-font-sans:
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    Helvetica,
+    Arial,
+    sans-serif;
+
+  --app-font-mono:
+    "SFMono-Regular",
+    Consolas,
+    "Liberation Mono",
+    Menlo,
+    monospace;
+
+  /* Application Layout */
+
+  --app-sidebar-width: 260px;
+  --app-sidebar-collapsed-width: 76px;
+  --app-header-height: 64px;
+  --app-content-max-width: 1600px;
+
+  /* Animation */
+
+  --app-transition-fast: 150ms;
+  --app-transition-normal: 220ms;
+  --app-transition-slow: 350ms;
+
+  --app-ease:
+    cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ==========================================
+   Dark Theme
+========================================== */
+
+:root.dark {
+  color-scheme: dark;
+
+  --app-background: #101012;
+  --app-foreground: #f5f5f7;
+
+  --app-surface: #1c1c1e;
+  --app-surface-secondary: #252528;
+  --app-surface-hover: #303034;
+
+  --app-primary: #0a84ff;
+  --app-primary-hover: #409cff;
+  --app-primary-soft: rgba(10, 132, 255, 0.15);
+  --app-primary-foreground: #080f18;
+
+  --app-muted: #252528;
+  --app-muted-foreground: #a1a1aa;
+
+  --app-border: #38383a;
+  --app-input: #626267;
+  --app-ring: #409cff;
+
+  --app-success: #5cdb7b;
+  --app-success-soft: rgba(48, 209, 88, 0.15);
+
+  --app-warning: #ffb340;
+  --app-warning-soft: rgba(255, 159, 10, 0.15);
+
+  --app-danger: #ff6961;
+  --app-danger-soft: rgba(255, 69, 58, 0.15);
+
+  --app-info: #64aaff;
+  --app-info-soft: rgba(10, 132, 255, 0.15);
+
+  --app-glass: rgba(28, 28, 30, 0.80);
+  --app-glass-border: rgba(255, 255, 255, 0.08);
+
+  --app-overlay: rgba(0, 0, 0, 0.65);
+
+  --app-scrollbar: #48484a;
+  --app-scrollbar-hover: #636366;
+
+  --app-shadow-soft:
+    0 2px 8px rgba(0, 0, 0, 0.20);
+
+  --app-shadow-card:
+    0 4px 16px rgba(0, 0, 0, 0.24),
+    0 1px 3px rgba(0, 0, 0, 0.16);
+
+  --app-shadow-floating:
+    0 16px 48px rgba(0, 0, 0, 0.40),
+    0 4px 12px rgba(0, 0, 0, 0.20);
+}
+
+/* ==========================================
+   Global Base Styles
+========================================== */
+
+@layer base {
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    min-width: 320px;
+    min-height: 100%;
+    font-size: 16px;
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-width: 320px;
+    min-height: 100vh;
+    min-height: 100dvh;
+
+    background-color: var(--app-background);
+    color: var(--app-foreground);
+
+    font-family: var(--app-font-sans);
+    font-size: 14px;
+    line-height: 1.6;
+
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  #root {
+    width: 100%;
+    min-width: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    isolation: isolate;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    color: var(--app-foreground);
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  img,
+  video {
+    display: block;
+    max-width: 100%;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--app-font-mono);
+  }
+
+  ::selection {
+    color: var(--app-foreground);
+    background-color: var(--app-primary-soft);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--app-ring);
+    outline-offset: 3px;
+  }
+
+  :where(input, textarea)::placeholder {
+    color: var(--app-muted-foreground);
+    opacity: 1;
+  }
+}
+
+/* ==========================================
+   Scrollbar Styling
+========================================== */
+
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color:
+      var(--app-scrollbar) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--app-scrollbar);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--app-scrollbar-hover);
+  }
+}
+
+/* ==========================================
+   Glassmorphism Utilities
+========================================== */
+
+@utility glass {
+  background-color: var(--app-glass);
+  border: 1px solid var(--app-glass-border);
+
+  -webkit-backdrop-filter:
+    blur(24px) saturate(160%);
+
+  backdrop-filter:
+    blur(24px) saturate(160%);
+}
+
+@utility glass-panel {
+  background-color: var(--app-glass);
+  border: 1px solid var(--app-glass-border);
+
+  border-radius: 16px;
+
+  -webkit-backdrop-filter:
+    blur(24px) saturate(160%);
+
+  backdrop-filter:
+    blur(24px) saturate(160%);
+
+  box-shadow: var(--app-shadow-card);
+}
+
+/* ==========================================
+   Application Surface Utilities
+========================================== */
+
+@utility app-panel {
+  background-color: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 16px;
+  box-shadow: var(--app-shadow-card);
+}
+
+@utility app-window {
+  background-color: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 24px;
+  box-shadow: var(--app-shadow-floating);
+}
+
+@utility app-container {
+  width: 100%;
+  max-width: var(--app-content-max-width);
+  margin-inline: auto;
+  padding-inline: clamp(16px, 3vw, 32px);
+}
+
+/* ==========================================
+   Transition Utilities
+========================================== */
+
+@utility transition-smooth {
+  transition-property:
+    background-color,
+    border-color,
+    color,
+    opacity,
+    box-shadow,
+    transform;
+
+  transition-duration:
+    var(--app-transition-normal);
+
+  transition-timing-function:
+    var(--app-ease);
+}
+
+@utility interactive-scale {
+  transition:
+    transform var(--app-transition-fast) var(--app-ease);
+
+  &:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
+/* ==========================================
+   Animation Keyframes
+========================================== */
+
+@keyframes app-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes app-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes app-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@utility animate-fade-in {
+  animation:
+    app-fade-in var(--app-transition-normal) var(--app-ease) both;
+}
+
+@utility animate-slide-up {
+  animation:
+    app-slide-up var(--app-transition-slow) var(--app-ease) both;
+}
+
+@utility animate-scale-in {
+  animation:
+    app-scale-in var(--app-transition-normal) var(--app-ease) both;
+}
+
+/* ==========================================
+   Mobile Safe Area Utilities
+========================================== */
+
+@utility safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility safe-left {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@utility safe-right {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* ==========================================
+   Responsive Layout Configuration
+========================================== */
+
+@media (max-width: 767px) {
+  :root {
+    --app-header-height: 56px;
+  }
+
+  input,
+  textarea,
+  select {
     font-size: 16px;
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
+/* ==========================================
+   Reduced Motion Accessibility
+========================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
   }
 
-  #social .button-icon {
-    filter: invert(1) brightness(2);
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-}
+/* ==========================================
+   Skeleton Loading Animation
+========================================== */
 
-body {
-  margin: 0;
-}
+@keyframes skeleton-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
 
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
-}
-
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
+  100% {
+    transform: translateX(100%);
   }
 }
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
+
+/* ==========================================
+   Mobile Navigation Drawer
+========================================== */
+
+@keyframes mobile-drawer-slide-in {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(0);
   }
 }
-p {
-  margin: 0;
+
+@keyframes mobile-drawer-backdrop-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+#mobile-navigation-drawer[open] .mobile-drawer-panel {
+  animation:
+    mobile-drawer-slide-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+#mobile-navigation-drawer[open]::backdrop {
+  animation:
+    mobile-drawer-backdrop-in 200ms ease-out both;
+}
+
+/* Reduced Motion Accessibility */
+
+@media (prefers-reduced-motion: reduce) {
+
+  #mobile-navigation-drawer[open] .mobile-drawer-panel,
+  #mobile-navigation-drawer[open]::backdrop {
+    animation: none;
+  }
 }
