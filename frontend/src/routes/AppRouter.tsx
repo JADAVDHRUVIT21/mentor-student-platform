@@ -4,16 +4,21 @@ import {
   Routes,
   Route,
   Navigate,
-  Outlet,
 } from "react-router-dom";
 
 import {
-  GraduationCap,
-  LoaderCircle,
   LayoutDashboard,
 } from "lucide-react";
 
+/* ==========================================
+   Public Pages
+========================================== */
+
 import HomePage from "../pages/HomePage";
+
+/* ==========================================
+   Authentication Pages
+========================================== */
 
 import LoginPage from "../pages/auth/LoginPage";
 
@@ -23,205 +28,62 @@ import ForgotPasswordPage from "../pages/auth/ForgotPasswordPage";
 
 import ResetPasswordPage from "../pages/auth/ResetPasswordPage";
 
+/* ==========================================
+   Error Pages
+========================================== */
+
 import ForbiddenPage from "../pages/errors/ForbiddenPage";
 
 import NotFoundPage from "../pages/errors/NotFoundPage";
+
+/* ==========================================
+   Application Layouts
+========================================== */
 
 import AuthLayout from "../layouts/AuthLayout";
 
 import AppLayout from "../layouts/AppLayout";
 
+/* ==========================================
+   Centralized Route Guards
+========================================== */
+
+import ProtectedRoute from "./ProtectedRoute";
+
+import GuestRoute from "./GuestRoute";
+
+import RoleRoute from "./RoleRoute";
+
+/* ==========================================
+   Authentication Store
+========================================== */
+
 import {
   useAuthStore,
   selectUser,
-  selectAuthStatus,
 } from "../stores/authStore";
+
+/* ==========================================
+   Navigation Configuration
+========================================== */
 
 import {
   APP_ROUTES,
-  getDashboardPath,
-  isNavigationRole,
 } from "../config/navigation";
-
-import type {
-  NavigationRole,
-} from "../config/navigation";
-
-import { env } from "../config/env";
-
-/* ==========================================
-   Authentication Loading Screen
-========================================== */
-
-function AuthenticationLoader() {
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="
-        flex min-h-dvh flex-col
-        items-center justify-center
-        gap-4 bg-background
-        px-4 text-center
-      "
-    >
-      <div
-        className="
-          flex size-16
-          items-center justify-center
-          rounded-2xl bg-primary
-          text-primary-foreground
-          shadow-soft
-        "
-      >
-        <GraduationCap
-          aria-hidden="true"
-          className="size-9"
-          strokeWidth={1.8}
-        />
-      </div>
-
-      <p
-        className="
-          text-lg font-semibold
-          text-foreground
-        "
-      >
-        {env.APP_NAME}
-      </p>
-
-      <LoaderCircle
-        aria-hidden="true"
-        className="
-          size-7 animate-spin
-          text-primary
-          motion-reduce:animate-none
-        "
-      />
-
-      <p className="text-sm text-muted-foreground">
-        Checking your session...
-      </p>
-    </div>
-  );
-}
-
-/* ==========================================
-   Guest Route
-========================================== */
-
-/*
- * Authentication pages are available
- * to unauthenticated users only.
- */
-
-function GuestRoute() {
-  const user =
-    useAuthStore(selectUser);
-
-  const authStatus =
-    useAuthStore(selectAuthStatus);
-
-  if (authStatus === "initializing") {
-    return <AuthenticationLoader />;
-  }
-
-  if (authStatus === "authenticated") {
-    if (
-      !user ||
-      !user.is_active ||
-      !isNavigationRole(user.role)
-    ) {
-      return (
-        <Navigate
-          to={APP_ROUTES.FORBIDDEN}
-          replace
-        />
-      );
-    }
-
-    return (
-      <Navigate
-        to={getDashboardPath(user.role)}
-        replace
-      />
-    );
-  }
-
-  return <Outlet />;
-}
-
-/* ==========================================
-   Role Route Properties
-========================================== */
-
-interface RoleRouteProps {
-  allowedRole: NavigationRole;
-}
-
-/* ==========================================
-   Role-Based Route Protection
-========================================== */
-
-/*
- * Initial role protection for dashboard
- * routing.
- *
- * Dedicated reusable route guards will
- * be implemented in Step 39.
- */
-
-function RoleRoute({
-  allowedRole,
-}: RoleRouteProps) {
-  const user =
-    useAuthStore(selectUser);
-
-  const authStatus =
-    useAuthStore(selectAuthStatus);
-
-  if (authStatus === "initializing") {
-    return <AuthenticationLoader />;
-  }
-
-  if (authStatus !== "authenticated") {
-    return (
-      <Navigate
-        to={APP_ROUTES.LOGIN}
-        replace
-      />
-    );
-  }
-
-  if (
-    !user ||
-    !user.is_active ||
-    !isNavigationRole(user.role) ||
-    user.role !== allowedRole
-  ) {
-    return (
-      <Navigate
-        to={APP_ROUTES.FORBIDDEN}
-        replace
-      />
-    );
-  }
-
-  return <Outlet />;
-}
 
 /* ==========================================
    Temporary Dashboard Entry
 ========================================== */
 
 /*
- * This is a temporary route destination,
- * not the actual dashboard implementation.
+ * Temporary authenticated dashboard entry.
  *
- * No dummy statistics or records are used.
+ * Uses actual authenticated user information.
  *
  * Mentor dashboard: Step 40.
  * Student dashboard: Step 41.
+ *
+ * No dummy statistics or records.
  */
 
 function DashboardEntry() {
@@ -242,7 +104,9 @@ function DashboardEntry() {
       aria-labelledby="dashboard-heading"
       className="w-full min-w-0 space-y-6"
     >
-      {/* Welcome Heading */}
+      {/* =====================================
+          Welcome Heading
+      ===================================== */}
 
       <div>
         <p
@@ -277,7 +141,9 @@ function DashboardEntry() {
         </p>
       </div>
 
-      {/* Dashboard Implementation Status */}
+      {/* =====================================
+          Dashboard Entry Card
+      ===================================== */}
 
       <div
         className="
@@ -287,6 +153,8 @@ function DashboardEntry() {
           border border-border
           bg-surface p-6
           text-center shadow-card
+          animate-fade-in
+          motion-reduce:animate-none
           sm:p-10
         "
       >
@@ -340,7 +208,7 @@ export function AppRoutes() {
   return (
     <Routes>
       {/* =====================================
-          Public Home Page
+          Public Routes
       ===================================== */}
 
       <Route
@@ -385,69 +253,117 @@ export function AppRoutes() {
       </Route>
 
       {/* =====================================
-          Authenticated Application Layout
+          Protected Application Routes
       ===================================== */}
 
-      <Route element={<AppLayout />}>
+      <Route element={<ProtectedRoute />}>
+
         {/* ===================================
-            Mentor Routes
+            Mentor-Only Routes
         =================================== */}
 
         <Route
           element={
-            <RoleRoute allowedRole="mentor" />
+            <RoleRoute
+              allowedRoles={["mentor"]}
+            />
           }
         >
-          <Route
-            path="/mentor"
-            element={
-              <Navigate
-                to={APP_ROUTES.MENTOR.DASHBOARD}
-                replace
-              />
-            }
-          />
+          <Route element={<AppLayout />}>
+            {/* Mentor Root Redirect */}
 
-          <Route
-            path={APP_ROUTES.MENTOR.DASHBOARD}
-            element={<DashboardEntry />}
-          />
+            <Route
+              path="/mentor"
+              element={
+                <Navigate
+                  to={APP_ROUTES.MENTOR.DASHBOARD}
+                  replace
+                />
+              }
+            />
+
+            {/* Mentor Dashboard */}
+
+            <Route
+              path={APP_ROUTES.MENTOR.DASHBOARD}
+              element={<DashboardEntry />}
+            />
+
+            {/*
+              Upcoming mentor routes:
+
+              - Mentor sessions
+              - Availability management
+            */}
+          </Route>
         </Route>
 
         {/* ===================================
-            Student Routes
+            Student-Only Routes
         =================================== */}
 
         <Route
           element={
-            <RoleRoute allowedRole="student" />
+            <RoleRoute
+              allowedRoles={["student"]}
+            />
           }
         >
-          <Route
-            path="/student"
-            element={
-              <Navigate
-                to={APP_ROUTES.STUDENT.DASHBOARD}
-                replace
-              />
-            }
-          />
+          <Route element={<AppLayout />}>
+            {/* Student Root Redirect */}
 
-          <Route
-            path={APP_ROUTES.STUDENT.DASHBOARD}
-            element={<DashboardEntry />}
-          />
+            <Route
+              path="/student"
+              element={
+                <Navigate
+                  to={APP_ROUTES.STUDENT.DASHBOARD}
+                  replace
+                />
+              }
+            />
+
+            {/* Student Dashboard */}
+
+            <Route
+              path={APP_ROUTES.STUDENT.DASHBOARD}
+              element={<DashboardEntry />}
+            />
+
+            {/*
+              Upcoming student routes:
+
+              - Discover mentors
+              - Student sessions
+              - Session booking
+            */}
+          </Route>
         </Route>
+
+        {/*
+          Upcoming shared authenticated routes:
+
+          - Profile management
+          - Account settings
+          - Session workspace
+
+          These routes will be added when
+          their actual pages are implemented.
+        */}
+
       </Route>
 
       {/* =====================================
-          Error Routes
+          Public Error Routes
       ===================================== */}
+
+      {/* Access Denied */}
 
       <Route
         path={APP_ROUTES.FORBIDDEN}
         element={<ForbiddenPage />}
       />
+
+      {/* Page Not Found */}
 
       <Route
         path={APP_ROUTES.NOT_FOUND}
