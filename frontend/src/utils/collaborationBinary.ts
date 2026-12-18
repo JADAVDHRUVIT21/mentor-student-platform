@@ -1,5 +1,7 @@
-
-import { COLLABORATION_CONFIG } from "../types/collaboration";
+import {
+  COLLABORATION_CONFIG,
+  getEditorStatistics,
+} from "../types/collaboration";
 
 /* ==========================================
    Binary Configuration
@@ -9,17 +11,20 @@ const BINARY_CHUNK_SIZE = 8192;
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
-const BINARY_LIMITS = Object.freeze({
-  MAX_DOCUMENT_CHARACTERS: 100_000,
+/* ==========================================
+   Validate Maximum Binary Size
+========================================== */
 
-  MAX_DOCUMENT_LINES: 10_000,
-
-  MAX_DOCUMENT_BYTES: 512 * 1024,
-
-  MAX_UPDATE_BYTES: 256 * 1024,
-
-  MAX_STATE_BYTES: COLLABORATION_CONFIG.MAX_STATE_BYTES,
-});
+function validateMaxBytes(maxBytes: number): void {
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 1
+  ) {
+    throw new Error(
+      "Invalid maximum binary payload size.",
+    );
+  }
+}
 
 /* ==========================================
    Encode Binary Data to Base64
@@ -28,6 +33,10 @@ const BINARY_LIMITS = Object.freeze({
 export function encodeBase64(
   bytes: Uint8Array,
 ): string {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new Error("Invalid binary payload.");
+  }
+
   const chunks: string[] = [];
 
   for (
@@ -54,16 +63,10 @@ export function encodeBase64(
 
 export function decodeBase64(
   value: string,
-  maxBytes: number = BINARY_LIMITS.MAX_STATE_BYTES,
+  maxBytes: number =
+    COLLABORATION_CONFIG.MAX_STATE_BYTES,
 ): Uint8Array {
-  if (
-    !Number.isSafeInteger(maxBytes) ||
-    maxBytes < 1
-  ) {
-    throw new Error(
-      "Invalid maximum binary payload size.",
-    );
-  }
+  validateMaxBytes(maxBytes);
 
   if (
     typeof value !== "string" ||
@@ -102,9 +105,22 @@ export function decodeBase64(
     );
   }
 
-  if (binary.length > maxBytes) {
+  if (
+    binary.length === 0 ||
+    binary.length > maxBytes
+  ) {
     throw new Error(
-      "Decoded payload exceeds the allowed size.",
+      "Invalid decoded binary payload size.",
+    );
+  }
+
+  /* ========================================
+     Validate Canonical Base64 Encoding
+  ======================================== */
+
+  if (btoa(binary) !== value) {
+    throw new Error(
+      "Binary payload must use canonical Base64 encoding.",
     );
   }
 
@@ -129,20 +145,20 @@ export function decodeBase64(
 
 export function mergeBinaryChunks(
   chunks: readonly Uint8Array[],
-  maxBytes: number = BINARY_LIMITS.MAX_STATE_BYTES,
+  maxBytes: number =
+    COLLABORATION_CONFIG.MAX_STATE_BYTES,
 ): Uint8Array {
-  if (
-    !Number.isSafeInteger(maxBytes) ||
-    maxBytes < 1
-  ) {
-    throw new Error(
-      "Invalid maximum binary payload size.",
-    );
-  }
+  validateMaxBytes(maxBytes);
 
   let totalLength = 0;
 
   for (const chunk of chunks) {
+    if (!(chunk instanceof Uint8Array)) {
+      throw new Error(
+        "Invalid binary chunk.",
+      );
+    }
+
     totalLength += chunk.byteLength;
 
     if (totalLength > maxBytes) {
@@ -174,6 +190,12 @@ export function mergeBinaryChunks(
 export async function calculateChecksum(
   bytes: Uint8Array,
 ): Promise<string> {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new Error(
+      "Invalid checksum payload.",
+    );
+  }
+
   if (!globalThis.crypto?.subtle) {
     throw new Error(
       "Web Crypto API is unavailable. Use HTTPS or localhost.",
@@ -186,16 +208,83 @@ export async function calculateChecksum(
 
   buffer.set(bytes);
 
-  const hash = await globalThis.crypto.subtle.digest(
-    "SHA-256",
-    buffer,
-  );
+  const hash =
+    await globalThis.crypto.subtle.digest(
+      "SHA-256",
+      buffer,
+    );
 
   return Array.from(new Uint8Array(hash))
     .map((byte) =>
       byte.toString(16).padStart(2, "0"),
     )
     .join("");
+}
+
+/* ==========================================
+   Validate SHA-256 Checksum
+========================================== */
+
+export async function verifyChecksum(
+  bytes: Uint8Array,
+  expectedChecksum: string,
+): Promise<boolean> {
+  if (
+    typeof expectedChecksum !== "string" ||
+    !/^[0-9a-f]{64}$/.test(expectedChecksum)
+  ) {
+    return false;
+  }
+
+  const actualChecksum =
+    await calculateChecksum(bytes);
+
+  return actualChecksum === expectedChecksum;
+}
+
+/* ==========================================
+   Validate Unicode
+========================================== */
+
+function validateUnicode(content: string): void {
+  for (
+    let index = 0;
+    index < content.length;
+    index++
+  ) {
+    const current = content.charCodeAt(index);
+
+    // High surrogate
+    if (
+      current >= 0xd800 &&
+      current <= 0xdbff
+    ) {
+      const next = content.charCodeAt(index + 1);
+
+      if (
+        index + 1 >= content.length ||
+        next < 0xdc00 ||
+        next > 0xdfff
+      ) {
+        throw new Error(
+          "Source code contains invalid Unicode.",
+        );
+      }
+
+      index++;
+      continue;
+    }
+
+    // Unpaired low surrogate
+    if (
+      current >= 0xdc00 &&
+      current <= 0xdfff
+    ) {
+      throw new Error(
+        "Source code contains invalid Unicode.",
+      );
+    }
+  }
 }
 
 /* ==========================================
@@ -212,15 +301,35 @@ export function validateSourceCode(
   }
 
   /* ========================================
+     Reject Null Characters
+  ======================================== */
+
+  if (content.includes("\u0000")) {
+    throw new Error(
+      "Source code cannot contain null characters.",
+    );
+  }
+
+  /* ========================================
+     Validate Unicode
+  ======================================== */
+
+  validateUnicode(content);
+
+  /* ========================================
+     Calculate Document Statistics
+  ======================================== */
+
+  const statistics =
+    getEditorStatistics(content);
+
+  /* ========================================
      Validate Character Count
   ======================================== */
 
-  const characterCount =
-    Array.from(content).length;
-
   if (
-    characterCount >
-    BINARY_LIMITS.MAX_DOCUMENT_CHARACTERS
+    statistics.characters >
+    COLLABORATION_CONFIG.MAX_DOCUMENT_CHARACTERS
   ) {
     throw new Error(
       "Maximum document character limit exceeded.",
@@ -228,23 +337,12 @@ export function validateSourceCode(
   }
 
   /* ========================================
-     Normalize Line Endings
-  ======================================== */
-
-  const normalizedContent = content
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n");
-
-  /* ========================================
      Validate Line Count
   ======================================== */
 
-  const lineCount =
-    normalizedContent.split("\n").length;
-
   if (
-    lineCount >
-    BINARY_LIMITS.MAX_DOCUMENT_LINES
+    statistics.lines >
+    COLLABORATION_CONFIG.MAX_DOCUMENT_LINES
   ) {
     throw new Error(
       "Maximum document line limit exceeded.",
@@ -255,16 +353,42 @@ export function validateSourceCode(
      Validate UTF-8 Document Size
   ======================================== */
 
-  const bytes = new TextEncoder().encode(
-    content,
-  );
-
   if (
-    bytes.byteLength >
-    BINARY_LIMITS.MAX_DOCUMENT_BYTES
+    statistics.bytes >
+    COLLABORATION_CONFIG.MAX_DOCUMENT_BYTES
   ) {
     throw new Error(
       "Maximum document size exceeded.",
+    );
+  }
+}
+
+/* ==========================================
+   Validate Binary Payload
+========================================== */
+
+function validateBinaryPayload(
+  bytes: Uint8Array,
+  maxBytes: number,
+  fieldName: string,
+): void {
+  validateMaxBytes(maxBytes);
+
+  if (!(bytes instanceof Uint8Array)) {
+    throw new Error(
+      `Invalid ${fieldName} payload.`,
+    );
+  }
+
+  if (bytes.byteLength === 0) {
+    throw new Error(
+      `${fieldName} cannot be empty.`,
+    );
+  }
+
+  if (bytes.byteLength > maxBytes) {
+    throw new Error(
+      `${fieldName} exceeds the allowed size.`,
     );
   }
 }
@@ -276,24 +400,37 @@ export function validateSourceCode(
 export function validateUpdate(
   bytes: Uint8Array,
 ): void {
-  if (!(bytes instanceof Uint8Array)) {
-    throw new Error(
-      "Invalid CRDT update payload.",
-    );
-  }
+  validateBinaryPayload(
+    bytes,
+    COLLABORATION_CONFIG.MAX_UPDATE_BYTES,
+    "CRDT update",
+  );
+}
 
-  if (bytes.byteLength === 0) {
-    throw new Error(
-      "Empty CRDT update.",
-    );
-  }
+/* ==========================================
+   Validate Document State
+========================================== */
 
-  if (
-    bytes.byteLength >
-    BINARY_LIMITS.MAX_UPDATE_BYTES
-  ) {
-    throw new Error(
-      "CRDT update exceeds the allowed size.",
-    );
-  }
+export function validateDocumentState(
+  bytes: Uint8Array,
+): void {
+  validateBinaryPayload(
+    bytes,
+    COLLABORATION_CONFIG.MAX_STATE_BYTES,
+    "Document state",
+  );
+}
+
+/* ==========================================
+   Validate State Vector
+========================================== */
+
+export function validateStateVector(
+  bytes: Uint8Array,
+): void {
+  validateBinaryPayload(
+    bytes,
+    COLLABORATION_CONFIG.MAX_STATE_VECTOR_BYTES,
+    "State vector",
+  );
 }
