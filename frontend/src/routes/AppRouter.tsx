@@ -50,6 +50,8 @@ import MentorDiscoveryPage from "../pages/student/MentorDiscoveryPage";
 
 import MySessionsPage from "../pages/shared/MySessionsPage";
 
+import ProfilePage from "../pages/shared/ProfilePage";
+
 /* ==========================================
    Error and Temporary Pages
 ========================================== */
@@ -251,20 +253,11 @@ export function AppRoutes() {
           }
         >
           <Route element={<AppLayout />}>
-            {/* Profile Management */}
+            {/* Actual Profile Management */}
 
             <Route
               path={APP_ROUTES.PROFILE}
-              element={
-                <FeaturePendingPage
-                  title="My Profile"
-                  description="
-                    Manage your personal information,
-                    profile photo and professional
-                    or academic details.
-                  "
-                />
-              }
+              element={<ProfilePage />}
             />
 
             {/* Account Settings */}
@@ -298,6 +291,10 @@ export function AppRoutes() {
               Session details are currently handled
               by SessionDetailsDialog inside
               MySessionsPage.
+
+              Profile management is handled by
+              ProfilePage for both mentor and
+              student accounts.
             */}
           </Route>
         </Route>
