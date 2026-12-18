@@ -1,0 +1,4238 @@
+﻿
+========== backend/app/websocket/constants.py ==========
+
+from enum import Enum, IntEnum
+
+
+# ==========================================
+# WebSocket Protocol Configuration
+# ==========================================
+
+WEBSOCKET_PROTOCOL_VERSION = "1.0"
+
+WEBSOCKET_AUTH_TIMEOUT_SECONDS = 10
+
+WEBSOCKET_HEARTBEAT_INTERVAL_SECONDS = 20
+
+WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS = 45
+
+WEBSOCKET_PERMISSION_CHECK_INTERVAL_SECONDS = 5
+
+WEBSOCKET_SEND_TIMEOUT_SECONDS = 5
+
+WEBSOCKET_MAX_MESSAGE_SIZE_BYTES = 256 * 1024
+
+WEBSOCKET_MAX_CONNECTIONS_PER_ROOM = 2
+
+WEBSOCKET_MAX_CONNECTIONS_PER_USER_PER_ROOM = 1
+
+WEBSOCKET_MAX_MESSAGES_PER_SECOND = 60
+
+WEBSOCKET_MAX_MESSAGES_PER_MINUTE = 1800
+
+WEBSOCKET_MAX_CHAT_MESSAGE_LENGTH = 4000
+
+WEBSOCKET_MAX_CODE_SIZE_BYTES = 128 * 1024
+
+WEBSOCKET_MAX_INVALID_MESSAGES = 5
+
+WEBSOCKET_MAX_OUTGOING_QUEUE_SIZE = 128
+
+
+# ==========================================
+# WebSocket Connection States
+# ==========================================
+
+class ConnectionState(str, Enum):
+
+    CONNECTING = "connecting"
+
+    AUTHENTICATING = "authenticating"
+
+    AUTHENTICATED = "authenticated"
+
+    CONNECTED = "connected"
+
+    DISCONNECTING = "disconnecting"
+
+    DISCONNECTED = "disconnected"
+
+
+# ==========================================
+# WebSocket Room States
+# ==========================================
+
+class RoomState(str, Enum):
+
+    WAITING = "waiting"
+
+    ACTIVE = "active"
+
+    CLOSED = "closed"
+
+
+# ==========================================
+# WebSocket Participant Roles
+# ==========================================
+
+class ParticipantRole(str, Enum):
+
+    MENTOR = "mentor"
+
+    STUDENT = "student"
+
+
+# ==========================================
+# WebSocket Event Types
+# ==========================================
+
+class WebSocketEventType(str, Enum):
+
+    # Authentication Events
+
+    AUTHENTICATE = "auth.authenticate"
+
+    AUTH_SUCCESS = "auth.success"
+
+    AUTH_ERROR = "auth.error"
+
+    # Connection Events
+
+    CONNECTED = "connection.connected"
+
+    DISCONNECTED = "connection.disconnected"
+
+    CONNECTION_REPLACED = "connection.replaced"
+
+    # Heartbeat Events
+
+    PING = "heartbeat.ping"
+
+    PONG = "heartbeat.pong"
+
+    # Room Events
+
+    ROOM_JOINED = "room.joined"
+
+    ROOM_STATE = "room.state"
+
+    ROOM_CLOSED = "room.closed"
+
+    # Participant Presence Events
+
+    PARTICIPANT_JOINED = "participant.joined"
+
+    PARTICIPANT_LEFT = "participant.left"
+
+    PARTICIPANT_ONLINE = "participant.online"
+
+    PARTICIPANT_OFFLINE = "participant.offline"
+
+    PRESENCE_UPDATE = "presence.update"
+
+    # Session Lifecycle Events
+
+    SESSION_WAITING = "session.waiting"
+
+    SESSION_STARTED = "session.started"
+
+    SESSION_COMPLETED = "session.completed"
+
+    SESSION_CANCELLED = "session.cancelled"
+
+    SESSION_EXPIRED = "session.expired"
+
+    SESSION_STATUS_CHANGED = "session.status_changed"
+
+    SESSION_TIME_WARNING = "session.time_warning"
+
+    PERMISSIONS_UPDATED = "session.permissions_updated"
+
+    # ======================================
+    # Collaborative Code Editor Events
+    # ======================================
+
+    # Document Synchronization
+
+    CODE_SYNC_REQUEST = "code.sync_request"
+
+    CODE_SYNC_RESPONSE = "code.sync_response"
+
+    CODE_SYNC_CHUNK = "code.sync_chunk"
+
+    # CRDT Document Updates
+
+    CODE_UPDATE = "code.update"
+
+    CODE_UPDATE_ACK = "code.update_ack"
+
+    # Live Cursor and Selection
+
+    CODE_CURSOR_UPDATE = "code.cursor_update"
+
+    # Participant Awareness
+
+    CODE_AWARENESS_UPDATE = "code.awareness_update"
+
+    CODE_PRESENCE = "code.presence"
+
+    # Collaboration Errors
+
+    CODE_ERROR = "code.error"
+
+    # ======================================
+    # Chat Events
+    # ======================================
+
+    CHAT_MESSAGE_SEND = "chat.message_send"
+
+    CHAT_MESSAGE_RECEIVED = "chat.message_received"
+
+    CHAT_TYPING_START = "chat.typing_start"
+
+    CHAT_TYPING_STOP = "chat.typing_stop"
+
+    CHAT_SYSTEM_MESSAGE = "chat.system_message"
+
+    CHAT_MESSAGE_ACK = "chat.message_ack"
+    CHAT_TYPING_STATE = "chat.typing_state"
+    CHAT_ERROR = "chat.error"
+
+    # WebRTC Signaling Events
+
+    WEBRTC_OFFER = "webrtc.offer"
+
+    WEBRTC_ANSWER = "webrtc.answer"
+
+    WEBRTC_ICE_CANDIDATE = "webrtc.ice_candidate"
+
+    WEBRTC_READY = "webrtc.ready"
+
+    WEBRTC_HANGUP = "webrtc.hangup"
+
+    WEBRTC_ICE_RESTART = "webrtc.ice_restart"
+    WEBRTC_CONNECTION_STATE = "webrtc.connection_state"
+    WEBRTC_CALL_STATE = "webrtc.call_state"
+    WEBRTC_MEDIA_STATE = "webrtc.media_state"
+    WEBRTC_ERROR = "webrtc.error"
+
+    # Media State Events
+
+    MEDIA_MICROPHONE_UPDATE = "media.microphone_update"
+
+    MEDIA_CAMERA_UPDATE = "media.camera_update"
+
+    MEDIA_SCREEN_SHARE_START = "media.screen_share_start"
+
+    MEDIA_SCREEN_SHARE_STOP = "media.screen_share_stop"
+
+    # General Events
+
+    ACKNOWLEDGEMENT = "acknowledgement"
+
+    ERROR = "error"
+
+
+# ==========================================
+# WebSocket Close Codes
+# ==========================================
+
+class WebSocketCloseCode(IntEnum):
+
+    # Standard WebSocket Close Codes
+
+    NORMAL_CLOSURE = 1000
+
+    GOING_AWAY = 1001
+
+    PROTOCOL_ERROR = 1002
+
+    UNSUPPORTED_DATA = 1003
+
+    INVALID_PAYLOAD = 1007
+
+    POLICY_VIOLATION = 1008
+
+    MESSAGE_TOO_BIG = 1009
+
+    INTERNAL_ERROR = 1011
+
+    SERVICE_RESTART = 1012
+
+    TRY_AGAIN_LATER = 1013
+
+    # Application-Specific Close Codes
+
+    AUTHENTICATION_REQUIRED = 4401
+
+    AUTHENTICATION_TIMEOUT = 4402
+
+    FORBIDDEN = 4403
+
+    SESSION_NOT_FOUND = 4404
+
+    SESSION_NOT_AVAILABLE = 4405
+
+    SESSION_ENDED = 4406
+
+    SESSION_CANCELLED = 4407
+
+    SESSION_EXPIRED = 4408
+
+    CONNECTION_REPLACED = 4409
+
+    ROOM_FULL = 4410
+
+    HEARTBEAT_TIMEOUT = 4411
+
+    RATE_LIMIT_EXCEEDED = 4429
+
+
+# ==========================================
+# WebSocket Error Codes
+# ==========================================
+
+class WebSocketErrorCode(str, Enum):
+
+    AUTHENTICATION_REQUIRED = "authentication_required"
+
+    AUTHENTICATION_FAILED = "authentication_failed"
+
+    AUTHENTICATION_TIMEOUT = "authentication_timeout"
+
+    TOKEN_EXPIRED = "token_expired"
+
+    INVALID_TOKEN = "invalid_token"
+
+    FORBIDDEN = "forbidden"
+
+    INVALID_ORIGIN = "invalid_origin"
+
+    SESSION_NOT_FOUND = "session_not_found"
+
+    SESSION_NOT_AVAILABLE = "session_not_available"
+
+    SESSION_ENDED = "session_ended"
+
+    INVALID_MESSAGE = "invalid_message"
+
+    INVALID_EVENT_TYPE = "invalid_event_type"
+
+    INVALID_PAYLOAD = "invalid_payload"
+
+    UNSUPPORTED_EVENT = "unsupported_event"
+
+    MESSAGE_TOO_LARGE = "message_too_large"
+
+    RATE_LIMIT_EXCEEDED = "rate_limit_exceeded"
+
+    ROOM_FULL = "room_full"
+
+    PARTICIPANT_NOT_CONNECTED = "participant_not_connected"
+
+    CAPABILITY_NOT_ALLOWED = "capability_not_allowed"
+
+    SERVICE_UNAVAILABLE = "service_unavailable"
+
+    INTERNAL_ERROR = "internal_error"
+
+
+# ==========================================
+# WebSocket Session Capabilities
+# ==========================================
+
+class WebSocketCapability(str, Enum):
+
+    JOIN = "join"
+
+    CHAT = "chat"
+
+    EDIT_CODE = "edit_code"
+
+    VIDEO = "video"
+
+
+# ==========================================
+# Client Event Categories
+# ==========================================
+
+AUTHENTICATION_EVENTS = frozenset({
+
+    WebSocketEventType.AUTHENTICATE,
+
+})
+
+
+HEARTBEAT_EVENTS = frozenset({
+
+    WebSocketEventType.PING,
+
+    WebSocketEventType.PONG,
+
+})
+
+
+# ==========================================
+# Client Collaboration Events
+#
+# Only events that authenticated clients
+# are permitted to submit.
+# ==========================================
+
+CODE_CLIENT_EVENTS = frozenset({
+
+    WebSocketEventType.CODE_SYNC_REQUEST,
+
+    WebSocketEventType.CODE_UPDATE,
+
+    WebSocketEventType.CODE_CURSOR_UPDATE,
+
+})
+
+
+# ==========================================
+# Restricted Collaboration Events
+#
+# Raw Yjs awareness is disabled until
+# client ID ownership validation exists.
+# ==========================================
+
+CODE_RESTRICTED_EVENTS = frozenset({
+
+    WebSocketEventType.CODE_AWARENESS_UPDATE,
+
+})
+
+
+# ==========================================
+# Server-Only Collaboration Events
+#
+# These events must never be accepted
+# as incoming client messages.
+# ==========================================
+
+CODE_SERVER_ONLY_EVENTS = frozenset({
+
+    WebSocketEventType.CODE_SYNC_RESPONSE,
+
+    WebSocketEventType.CODE_SYNC_CHUNK,
+
+    WebSocketEventType.CODE_UPDATE_ACK,
+
+    WebSocketEventType.CODE_PRESENCE,
+
+    WebSocketEventType.CODE_ERROR,
+
+})
+
+
+# ==========================================
+# Server Collaboration Events
+#
+# Includes events that can be generated
+# by the backend and sent to clients.
+# ==========================================
+
+CODE_SERVER_EVENTS = frozenset(
+
+    CODE_SERVER_ONLY_EVENTS
+
+    | {
+
+        WebSocketEventType.CODE_UPDATE,
+
+        WebSocketEventType.CODE_CURSOR_UPDATE,
+
+    }
+
+)
+
+
+# ==========================================
+# All Collaboration Protocol Events
+# ==========================================
+
+CODE_ALL_EVENTS = frozenset(
+
+    CODE_CLIENT_EVENTS
+
+    | CODE_SERVER_EVENTS
+
+    | CODE_RESTRICTED_EVENTS
+
+)
+
+
+# ==========================================
+# Client Code Events
+#
+# Preserve the existing CODE_EVENTS name
+# for WebSocket permissions and dispatch.
+# ==========================================
+
+CODE_EVENTS = CODE_CLIENT_EVENTS
+
+
+# ==========================================
+# Chat Client Events
+# ==========================================
+
+CHAT_CLIENT_EVENTS = frozenset({
+
+    WebSocketEventType.CHAT_MESSAGE_SEND,
+
+    WebSocketEventType.CHAT_TYPING_START,
+
+    WebSocketEventType.CHAT_TYPING_STOP,
+
+})
+
+
+CHAT_SERVER_ONLY_EVENTS = frozenset({
+    WebSocketEventType.CHAT_MESSAGE_RECEIVED,
+    WebSocketEventType.CHAT_MESSAGE_ACK,
+    WebSocketEventType.CHAT_TYPING_STATE,
+    WebSocketEventType.CHAT_SYSTEM_MESSAGE,
+    WebSocketEventType.CHAT_ERROR,
+})
+
+CHAT_SERVER_EVENTS = CHAT_SERVER_ONLY_EVENTS | frozenset({
+    WebSocketEventType.CHAT_TYPING_START,
+    WebSocketEventType.CHAT_TYPING_STOP,
+})
+CHAT_ALL_EVENTS = CHAT_CLIENT_EVENTS | CHAT_SERVER_EVENTS
+CHAT_EVENTS = CHAT_CLIENT_EVENTS
+
+
+# ==========================================
+# WebRTC Client Events
+# ==========================================
+
+WEBRTC_CLIENT_EVENTS = frozenset({
+
+    WebSocketEventType.WEBRTC_OFFER,
+
+    WebSocketEventType.WEBRTC_ANSWER,
+
+    WebSocketEventType.WEBRTC_ICE_CANDIDATE,
+
+    WebSocketEventType.WEBRTC_READY,
+
+    WebSocketEventType.WEBRTC_HANGUP,
+    WebSocketEventType.WEBRTC_ICE_RESTART,
+    WebSocketEventType.WEBRTC_CONNECTION_STATE,
+
+})
+
+
+WEBRTC_SERVER_ONLY_EVENTS = frozenset({
+    WebSocketEventType.WEBRTC_CALL_STATE,
+    WebSocketEventType.WEBRTC_MEDIA_STATE,
+    WebSocketEventType.WEBRTC_ERROR,
+})
+
+WEBRTC_SERVER_EVENTS = WEBRTC_SERVER_ONLY_EVENTS | frozenset({
+    WebSocketEventType.WEBRTC_OFFER,
+    WebSocketEventType.WEBRTC_ANSWER,
+    WebSocketEventType.WEBRTC_ICE_CANDIDATE,
+})
+WEBRTC_ALL_EVENTS = WEBRTC_CLIENT_EVENTS | WEBRTC_SERVER_EVENTS
+WEBRTC_PENDING_EVENTS = frozenset({
+    WebSocketEventType.WEBRTC_ICE_RESTART,
+})
+WEBRTC_EVENTS = WEBRTC_CLIENT_EVENTS - WEBRTC_PENDING_EVENTS
+
+
+# ==========================================
+# Media Client Events
+# ==========================================
+
+MEDIA_CLIENT_EVENTS = frozenset({
+
+    WebSocketEventType.MEDIA_MICROPHONE_UPDATE,
+
+    WebSocketEventType.MEDIA_CAMERA_UPDATE,
+
+    WebSocketEventType.MEDIA_SCREEN_SHARE_START,
+
+    WebSocketEventType.MEDIA_SCREEN_SHARE_STOP,
+
+})
+
+
+MEDIA_SERVER_EVENTS = frozenset()
+MEDIA_ALL_EVENTS = MEDIA_CLIENT_EVENTS | MEDIA_SERVER_EVENTS
+MEDIA_EVENTS = MEDIA_CLIENT_EVENTS
+
+
+# ==========================================
+# Allowed Client Events
+# ==========================================
+
+CLIENT_ALLOWED_EVENTS = frozenset(
+
+    AUTHENTICATION_EVENTS
+
+    | HEARTBEAT_EVENTS
+
+    | CODE_CLIENT_EVENTS
+
+    | CHAT_EVENTS
+
+    | WEBRTC_EVENTS
+
+    | MEDIA_EVENTS
+
+)
+
+
+# ==========================================
+# Allowed Events Before Authentication
+# ==========================================
+
+UNAUTHENTICATED_ALLOWED_EVENTS = frozenset({
+
+    WebSocketEventType.AUTHENTICATE,
+
+})
+
+
+# ==========================================
+# Allowed Waiting Room Events
+# ==========================================
+
+WAITING_ROOM_ALLOWED_EVENTS = frozenset({
+
+    WebSocketEventType.PING,
+
+    WebSocketEventType.PONG,
+
+})
+
+
+# ==========================================
+# Allowed Active Session Events
+# ==========================================
+
+ACTIVE_SESSION_ALLOWED_EVENTS = frozenset(
+
+    HEARTBEAT_EVENTS
+
+    | CODE_CLIENT_EVENTS
+
+    | CHAT_EVENTS
+
+    | WEBRTC_EVENTS
+
+    | MEDIA_EVENTS
+
+)
+
+
+# ==========================================
+# Disabled Protocol Events
+# ==========================================
+
+DISABLED_EVENTS = frozenset(
+
+    CODE_RESTRICTED_EVENTS | WEBRTC_PENDING_EVENTS
+
+)
+
+
+# ==========================================
+# Server-Only Events
+#
+# Disabled events are not classified as
+# server-only because neither direction
+# is currently supported.
+# ==========================================
+
+SERVER_ONLY_EVENTS = frozenset(
+
+    set(WebSocketEventType)
+
+    - CLIENT_ALLOWED_EVENTS
+
+    - DISABLED_EVENTS
+
+)
+
+
+# ==========================================
+# Rejected Client Events
+#
+# Includes server-only and disabled events.
+# ==========================================
+
+REJECTED_CLIENT_EVENTS = frozenset(
+
+    SERVER_ONLY_EVENTS
+
+    | DISABLED_EVENTS
+
+)
+
+
+# ==========================================
+# Event Capability Mapping
+# ==========================================
+
+EVENT_CAPABILITY_MAP = {
+
+    **{
+
+        event: WebSocketCapability.EDIT_CODE
+
+        for event in CODE_CLIENT_EVENTS
+
+    },
+
+    **{
+
+        event: WebSocketCapability.CHAT
+
+        for event in CHAT_EVENTS
+
+    },
+
+    **{
+
+        event: WebSocketCapability.VIDEO
+
+        for event in WEBRTC_EVENTS
+
+    },
+
+    **{
+
+        event: WebSocketCapability.VIDEO
+
+        for event in MEDIA_EVENTS
+
+    },
+
+}
+
+
+# ==========================================
+# Session Time Warning Thresholds
+# ==========================================
+
+SESSION_TIME_WARNING_THRESHOLDS = (
+
+    300,  # 5 minutes remaining
+
+    60,   # 1 minute remaining
+
+    10,   # 10 seconds remaining
+
+)
+
+========== backend/app/websocket/schemas.py ==========
+import base64
+import binascii
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
+
+from app.collaboration.schemas import (
+    CodeSyncRequest,
+    CodeSyncResponse,
+    CodeSyncChunk,
+    CodeUpdateRequest,
+    CodeUpdateResponse,
+    CodeUpdateAcknowledgement,
+    CursorPosition,
+    CursorSelection,
+    CodeCursorUpdateRequest,
+    CodeCursorUpdateResponse,
+    CodeAwarenessUpdateRequest,
+    CollaborationPresenceResponse,
+    CollaborationErrorResponse,
+)
+
+from app.chat.constants import ChatMessageSource, ChatMessageType as PersistentChatMessageType
+from app.chat.schemas import (
+    ChatMessageSendRequest,
+    ChatMessageResponse,
+    ChatMessageAcknowledgement,
+    ChatTypingRequest,
+    ChatTypingResponse,
+    ChatTypingStateResponse,
+    ChatErrorResponse,
+)
+
+from app.webrtc.schemas import (
+    WebRTCOfferRequest, WebRTCAnswerRequest, WebRTCICECandidateRequest,
+    WebRTCReadyRequest, WebRTCHangupRequest, WebRTCConnectionStateRequest,
+    WebRTCMicrophoneUpdateRequest, WebRTCCameraUpdateRequest,
+    WebRTCScreenShareStartRequest, WebRTCScreenShareStopRequest,
+    WebRTCCallStateResponse, WebRTCMediaStateResponse, WebRTCErrorResponse,
+)
+
+from app.models.session import (
+    SessionStatus,
+    ProgrammingLanguage,
+)
+
+from app.schemas.session import (
+    SessionAccessPermissions,
+)
+
+from app.websocket.constants import (
+    WEBSOCKET_PROTOCOL_VERSION,
+    WEBSOCKET_MAX_CHAT_MESSAGE_LENGTH,
+    WEBSOCKET_MAX_CODE_SIZE_BYTES,
+    CLIENT_ALLOWED_EVENTS,
+    DISABLED_EVENTS,
+    CODE_ALL_EVENTS,
+    CODE_SERVER_EVENTS,
+    CHAT_ALL_EVENTS,
+    CHAT_SERVER_EVENTS,
+    WEBRTC_ALL_EVENTS,
+    MEDIA_ALL_EVENTS,
+    WebSocketEventType,
+    WebSocketErrorCode,
+    ParticipantRole,
+    RoomState,
+)
+
+
+# ==========================================
+# Common Helpers
+# ==========================================
+
+def get_utc_now() -> datetime:
+
+    return datetime.now(timezone.utc)
+
+
+def validate_base64_data(value: str) -> str:
+
+    try:
+
+        decoded = base64.b64decode(
+            value,
+            validate=True,
+        )
+
+    except (ValueError, binascii.Error):
+
+        raise ValueError(
+            "Invalid Base64 encoded data."
+        )
+
+    if not decoded:
+
+        raise ValueError(
+            "Encoded data cannot be empty."
+        )
+
+    if len(decoded) > WEBSOCKET_MAX_CODE_SIZE_BYTES:
+
+        raise ValueError(
+            "Decoded payload exceeds the maximum allowed size."
+        )
+
+    return value
+
+
+# ==========================================
+# Base Payload Schema
+# ==========================================
+
+class WebSocketPayload(BaseModel):
+
+    model_config = ConfigDict(
+        extra="forbid",
+        hide_input_in_errors=True,
+    )
+
+
+# ==========================================
+# Incoming WebSocket Message
+# ==========================================
+
+class WebSocketIncomingMessage(WebSocketPayload):
+
+    version: Literal["1.0"] = (
+        WEBSOCKET_PROTOCOL_VERSION
+    )
+
+    type: WebSocketEventType
+
+    request_id: UUID = Field(
+        default_factory=uuid4,
+    )
+
+    payload: dict[str, Any] = Field(
+        default_factory=dict,
+    )
+
+    @field_validator("type")
+    @classmethod
+    def validate_event_type(
+        cls,
+        value: WebSocketEventType,
+    ) -> WebSocketEventType:
+
+        if value not in CLIENT_ALLOWED_EVENTS:
+
+            raise ValueError(
+                "This event cannot be sent by clients."
+            )
+
+        return value
+
+
+# ==========================================
+# Outgoing WebSocket Message
+# ==========================================
+
+class WebSocketOutgoingMessage(WebSocketPayload):
+
+    version: Literal["1.0"] = (
+        WEBSOCKET_PROTOCOL_VERSION
+    )
+
+    id: UUID = Field(
+        default_factory=uuid4,
+    )
+
+    type: WebSocketEventType
+
+    session_id: UUID | None = None
+
+    sender_id: UUID | None = None
+
+    request_id: UUID | None = None
+
+    timestamp: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+    payload: dict[str, Any] = Field(
+        default_factory=dict,
+    )
+
+
+# ==========================================
+# Empty Payload
+# ==========================================
+
+class EmptyPayload(WebSocketPayload):
+
+    pass
+
+
+# ==========================================
+# Authentication Payload
+# ==========================================
+
+class AuthenticationPayload(WebSocketPayload):
+
+    access_token: SecretStr = Field(
+        min_length=20,
+        max_length=8192,
+    )
+
+    @field_validator("access_token")
+    @classmethod
+    def validate_access_token(
+        cls,
+        value: SecretStr,
+    ) -> SecretStr:
+
+        token = value.get_secret_value()
+
+        if token != token.strip():
+
+            raise ValueError(
+                "Access token contains invalid whitespace."
+            )
+
+        if len(token.split(".")) != 3:
+
+            raise ValueError(
+                "Invalid JWT token format."
+            )
+
+        return value
+
+
+# ==========================================
+# Authentication Success Payload
+# ==========================================
+
+class AuthenticationSuccessPayload(WebSocketPayload):
+
+    connection_id: UUID
+
+    user_id: UUID
+
+    session_id: UUID
+
+    role: ParticipantRole
+
+    token_expires_at: datetime
+
+    server_time: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+
+# ==========================================
+# Error Payload
+# ==========================================
+
+class ErrorPayload(WebSocketPayload):
+
+    code: WebSocketErrorCode
+
+    message: str = Field(
+        min_length=1,
+        max_length=500,
+    )
+
+    recoverable: bool = True
+
+
+# ==========================================
+# Heartbeat Payload
+# ==========================================
+
+class HeartbeatPayload(WebSocketPayload):
+
+    nonce: UUID | None = None
+
+
+# ==========================================
+# Participant Information
+# ==========================================
+
+class ParticipantInfo(WebSocketPayload):
+
+    user_id: UUID
+
+    full_name: str
+
+    role: ParticipantRole
+
+    avatar_url: str | None = None
+
+    is_online: bool = False
+
+    connected_at: datetime | None = None
+
+
+# ==========================================
+# Participant Presence Payload
+# ==========================================
+
+class ParticipantPresencePayload(WebSocketPayload):
+
+    participant: ParticipantInfo
+
+    timestamp: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+
+# ==========================================
+# Room State Payload
+# ==========================================
+
+class RoomStatePayload(WebSocketPayload):
+
+    session_id: UUID
+
+    room_state: RoomState
+
+    session_status: SessionStatus
+
+    programming_language: ProgrammingLanguage
+
+    scheduled_start: datetime
+
+    scheduled_end: datetime
+
+    server_time: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+    remaining_seconds: int = Field(
+        ge=0,
+    )
+
+    participants: list[ParticipantInfo] = Field(
+        default_factory=list,
+        max_length=2,
+    )
+
+    permissions: SessionAccessPermissions
+
+
+# ==========================================
+# Session Status Payload
+# ==========================================
+
+class SessionStatusPayload(WebSocketPayload):
+
+    session_id: UUID
+
+    previous_status: SessionStatus | None = None
+
+    status: SessionStatus
+
+    room_state: RoomState
+
+    scheduled_start: datetime
+
+    scheduled_end: datetime
+
+    actual_start: datetime | None = None
+
+    actual_end: datetime | None = None
+
+    message: str | None = Field(
+        default=None,
+        max_length=500,
+    )
+
+    server_time: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+
+# ==========================================
+# Session Permissions Payload
+# ==========================================
+
+class PermissionsUpdatedPayload(WebSocketPayload):
+
+    permissions: SessionAccessPermissions
+
+    server_time: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+
+# ==========================================
+# Session Time Warning Payload
+# ==========================================
+
+class SessionTimeWarningPayload(WebSocketPayload):
+
+    remaining_seconds: int = Field(
+        ge=0,
+    )
+
+    threshold_seconds: Literal[300, 60, 10]
+
+    scheduled_end: datetime
+
+    message: str = Field(
+        min_length=1,
+        max_length=500,
+    )
+
+
+# ==========================================
+# Room Closed Payload
+# ==========================================
+
+class RoomClosedPayload(WebSocketPayload):
+
+    session_id: UUID
+
+    status: SessionStatus
+
+    reason: str = Field(
+        min_length=1,
+        max_length=500,
+    )
+
+    closed_at: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+
+# ==========================================
+# Collaborative Code Sync Request
+# ==========================================
+
+# Reuse the canonical collaboration schemas. Legacy names are
+# retained for compatibility with existing handler imports.
+CodeSyncRequestPayload = CodeSyncRequest
+CodeSyncResponsePayload = CodeSyncResponse
+CodeUpdatePayload = CodeUpdateRequest
+CodeCursorUpdatePayload = CodeCursorUpdateRequest
+CodeAwarenessUpdatePayload = CodeAwarenessUpdateRequest
+CodeSelection = CursorSelection
+CodeSyncChunkPayload = CodeSyncChunk
+CodeUpdateAcknowledgementPayload = CodeUpdateAcknowledgement
+CodeUpdateResponsePayload = CodeUpdateResponse
+CodeCursorUpdateResponsePayload = CodeCursorUpdateResponse
+CodePresencePayload = CollaborationPresenceResponse
+CodeErrorPayload = CollaborationErrorResponse
+
+
+ChatMessageType = Literal[
+    "text",
+    "code",
+]
+
+
+# ==========================================
+# Send Chat Message
+# ==========================================
+
+ChatMessageSendPayload = ChatMessageSendRequest
+
+
+class ChatTypingStartRequest(ChatTypingRequest):
+    is_typing: bool = Field(default=True, strict=True)
+
+    @model_validator(mode="after")
+    def validate_direction(self):
+        if not self.is_typing:
+            raise ValueError("Typing start requires is_typing=true.")
+        return self
+
+
+class ChatTypingStopRequest(ChatTypingRequest):
+    is_typing: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def validate_direction(self):
+        if self.is_typing:
+            raise ValueError("Typing stop requires is_typing=false.")
+        return self
+
+
+# ==========================================
+# Received Chat Message
+# ==========================================
+
+class ChatMessageReceivedPayload(
+    ChatMessageSendPayload
+):
+
+    message_id: UUID
+
+    session_id: UUID
+
+    sender_id: UUID
+
+    sender_name: str
+
+    sender_role: ParticipantRole
+
+    created_at: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+
+# ==========================================
+# Chat Typing Indicator
+# ==========================================
+
+class ChatTypingPayload(WebSocketPayload):
+
+    user_id: UUID
+
+    is_typing: bool
+
+
+# ==========================================
+# System Chat Message
+# ==========================================
+
+class ChatSystemMessagePayload(WebSocketPayload):
+
+    message_id: UUID = Field(
+        default_factory=uuid4,
+    )
+
+    content: str = Field(
+        min_length=1,
+        max_length=500,
+    )
+
+    created_at: datetime = Field(
+        default_factory=get_utc_now,
+    )
+
+
+# ==========================================
+# WebRTC Offer Payload
+# ==========================================
+
+class WebRTCOfferPayload(WebSocketPayload):
+
+    type: Literal["offer"] = "offer"
+
+    sdp: str = Field(
+        min_length=1,
+        max_length=65_536,
+    )
+
+    negotiation_id: UUID
+
+
+# ==========================================
+# WebRTC Answer Payload
+# ==========================================
+
+class WebRTCAnswerPayload(WebSocketPayload):
+
+    type: Literal["answer"] = "answer"
+
+    sdp: str = Field(
+        min_length=1,
+        max_length=65_536,
+    )
+
+    negotiation_id: UUID
+
+
+# ==========================================
+# WebRTC ICE Candidate Payload
+# ==========================================
+
+class WebRTCIceCandidatePayload(WebSocketPayload):
+
+    candidate: str | None = Field(
+        default=None,
+        max_length=8192,
+    )
+
+    sdp_mid: str | None = Field(
+        default=None,
+        max_length=256,
+    )
+
+    sdp_mline_index: int | None = Field(
+        default=None,
+        ge=0,
+        le=65535,
+    )
+
+    username_fragment: str | None = Field(
+        default=None,
+        max_length=256,
+    )
+
+    negotiation_id: UUID
+
+    @model_validator(mode="after")
+    def validate_candidate(self):
+
+        if self.candidate:
+
+            if (
+                self.sdp_mid is None
+                and self.sdp_mline_index is None
+            ):
+
+                raise ValueError(
+                    "An ICE candidate requires sdp_mid "
+                    "or sdp_mline_index."
+                )
+
+        return self
+
+
+# ==========================================
+# WebRTC Ready Payload
+# ==========================================
+
+class WebRTCReadyPayload(WebSocketPayload):
+
+    ready: bool = True
+
+
+# ==========================================
+# WebRTC Hangup Payload
+# ==========================================
+
+class WebRTCHangupPayload(WebSocketPayload):
+
+    negotiation_id: UUID | None = None
+
+    reason: str | None = Field(
+        default=None,
+        max_length=200,
+    )
+
+
+# ==========================================
+# Media Microphone / Camera Payload
+# ==========================================
+
+class MediaStatePayload(WebSocketPayload):
+
+    enabled: bool
+
+
+# ==========================================
+# Screen Sharing Payload
+# ==========================================
+
+class ScreenSharePayload(WebSocketPayload):
+
+    enabled: bool
+
+
+# ==========================================
+# Acknowledgement Payload
+# ==========================================
+
+class AcknowledgementPayload(WebSocketPayload):
+
+    request_id: UUID
+
+    success: bool = True
+
+    message: str | None = Field(
+        default=None,
+        max_length=500,
+    )
+
+
+# ==========================================
+# Incoming Event Payload Mapping
+# ==========================================
+
+INCOMING_PAYLOAD_SCHEMAS: dict[
+    WebSocketEventType,
+    type[BaseModel],
+] = {
+
+    # Authentication
+
+    WebSocketEventType.AUTHENTICATE:
+        AuthenticationPayload,
+
+    # Heartbeat
+
+    WebSocketEventType.PING:
+        HeartbeatPayload,
+
+    WebSocketEventType.PONG:
+        HeartbeatPayload,
+
+    # Collaborative Code Editor
+
+    WebSocketEventType.CODE_SYNC_REQUEST:
+        CodeSyncRequestPayload,
+
+
+    WebSocketEventType.CODE_UPDATE:
+        CodeUpdatePayload,
+
+    WebSocketEventType.CODE_CURSOR_UPDATE:
+        CodeCursorUpdatePayload,
+
+
+    # Chat
+
+    WebSocketEventType.CHAT_MESSAGE_SEND:
+        ChatMessageSendPayload,
+
+    WebSocketEventType.CHAT_TYPING_START:
+        ChatTypingStartRequest,
+
+    WebSocketEventType.CHAT_TYPING_STOP:
+        ChatTypingStopRequest,
+
+    # WebRTC
+
+    WebSocketEventType.WEBRTC_OFFER:
+        WebRTCOfferRequest,
+
+    WebSocketEventType.WEBRTC_ANSWER:
+        WebRTCAnswerRequest,
+
+    WebSocketEventType.WEBRTC_ICE_CANDIDATE:
+        WebRTCICECandidateRequest,
+
+    WebSocketEventType.WEBRTC_READY:
+        WebRTCReadyRequest,
+
+    WebSocketEventType.WEBRTC_HANGUP:
+        WebRTCHangupRequest,
+
+    WebSocketEventType.WEBRTC_CONNECTION_STATE:
+        WebRTCConnectionStateRequest,
+
+    # Media Controls
+
+    WebSocketEventType.MEDIA_MICROPHONE_UPDATE:
+        WebRTCMicrophoneUpdateRequest,
+
+    WebSocketEventType.MEDIA_CAMERA_UPDATE:
+        WebRTCCameraUpdateRequest,
+
+    WebSocketEventType.MEDIA_SCREEN_SHARE_START:
+        WebRTCScreenShareStartRequest,
+
+    WebSocketEventType.MEDIA_SCREEN_SHARE_STOP:
+        WebRTCScreenShareStopRequest,
+
+}
+
+
+# ==========================================
+# Validate Incoming Event Payload
+# ==========================================
+
+OUTGOING_COLLABORATION_PAYLOAD_SCHEMAS: dict[
+    WebSocketEventType, type[BaseModel]
+] = {
+    WebSocketEventType.CODE_SYNC_RESPONSE: CodeSyncResponse,
+    WebSocketEventType.CODE_SYNC_CHUNK: CodeSyncChunk,
+    WebSocketEventType.CODE_UPDATE: CodeUpdateResponse,
+    WebSocketEventType.CODE_UPDATE_ACK: CodeUpdateAcknowledgement,
+    WebSocketEventType.CODE_CURSOR_UPDATE: CodeCursorUpdateResponse,
+    WebSocketEventType.CODE_PRESENCE: CollaborationPresenceResponse,
+    WebSocketEventType.CODE_ERROR: CollaborationErrorResponse,
+}
+
+
+# Persistent chat wire schemas. Legacy payload classes above are retained
+# temporarily for existing imports; they are not valid outgoing wire payloads.
+OUTGOING_CHAT_PAYLOAD_SCHEMAS: dict[WebSocketEventType, type[BaseModel]] = {
+    WebSocketEventType.CHAT_MESSAGE_RECEIVED: ChatMessageResponse,
+    WebSocketEventType.CHAT_MESSAGE_ACK: ChatMessageAcknowledgement,
+    WebSocketEventType.CHAT_TYPING_START: ChatTypingResponse,
+    WebSocketEventType.CHAT_TYPING_STOP: ChatTypingResponse,
+    WebSocketEventType.CHAT_TYPING_STATE: ChatTypingStateResponse,
+    WebSocketEventType.CHAT_SYSTEM_MESSAGE: ChatMessageResponse,
+    WebSocketEventType.CHAT_ERROR: ChatErrorResponse,
+}
+
+
+OUTGOING_WEBRTC_PAYLOAD_SCHEMAS: dict[WebSocketEventType, type[BaseModel]] = {
+    WebSocketEventType.WEBRTC_OFFER: WebRTCOfferRequest,
+    WebSocketEventType.WEBRTC_ANSWER: WebRTCAnswerRequest,
+    WebSocketEventType.WEBRTC_ICE_CANDIDATE: WebRTCICECandidateRequest,
+    WebSocketEventType.WEBRTC_CALL_STATE: WebRTCCallStateResponse,
+    WebSocketEventType.WEBRTC_MEDIA_STATE: WebRTCMediaStateResponse,
+    WebSocketEventType.WEBRTC_ERROR: WebRTCErrorResponse,
+}
+
+
+def validate_event_payload(
+    message: WebSocketIncomingMessage,
+) -> BaseModel:
+
+    if message.type not in CLIENT_ALLOWED_EVENTS:
+        raise ValueError("This event cannot be sent by clients.")
+
+    schema = INCOMING_PAYLOAD_SCHEMAS.get(
+        message.type,
+    )
+
+    if schema is None:
+
+        raise ValueError(
+            "Unsupported WebSocket event type."
+        )
+
+    return schema.model_validate(
+        message.payload,
+    )
+
+
+# ==========================================
+# Parse Incoming WebSocket Message
+# ==========================================
+
+def parse_incoming_message(
+    raw_message: str,
+) -> tuple[
+    WebSocketIncomingMessage,
+    BaseModel,
+]:
+
+    message = (
+        WebSocketIncomingMessage.model_validate_json(
+            raw_message,
+        )
+    )
+
+    payload = validate_event_payload(
+        message,
+    )
+
+    return message, payload
+
+
+# ==========================================
+# Create Outgoing WebSocket Message
+# ==========================================
+
+def create_outgoing_message(
+    event_type: WebSocketEventType,
+    *,
+    payload: BaseModel | dict[str, Any] | None = None,
+    session_id: UUID | None = None,
+    sender_id: UUID | None = None,
+    request_id: UUID | None = None,
+) -> WebSocketOutgoingMessage:
+
+    if isinstance(payload, AuthenticationPayload):
+
+        raise ValueError(
+            "Authentication credentials cannot be "
+            "included in outgoing messages."
+        )
+
+    if isinstance(payload, BaseModel):
+
+        payload_data = payload.model_dump(
+            mode="json",
+        )
+
+    elif payload is None:
+
+        payload_data = {}
+
+    else:
+
+        payload_data = payload
+
+    if event_type in DISABLED_EVENTS:
+        raise ValueError("This event is disabled.")
+
+    if event_type in CODE_ALL_EVENTS:
+        if event_type not in CODE_SERVER_EVENTS:
+            raise ValueError("This collaboration event is not server-sendable.")
+
+        schema = OUTGOING_COLLABORATION_PAYLOAD_SCHEMAS[event_type]
+        validated = schema.model_validate(payload_data)
+        payload_data = validated.model_dump(mode="json")
+
+        payload_session_id = getattr(validated, "session_id", None)
+        if payload_session_id is not None and payload_session_id != session_id:
+            raise ValueError("Collaboration payload session mismatch.")
+
+        actor_id = getattr(validated, "actor_id", None)
+        user_id = getattr(validated, "user_id", None)
+        if sender_id is not None:
+            if actor_id is not None and actor_id != sender_id:
+                raise ValueError("Collaboration actor mismatch.")
+            if user_id is not None and user_id != sender_id:
+                raise ValueError("Collaboration participant mismatch.")
+
+    if event_type in CHAT_ALL_EVENTS:
+        if event_type not in CHAT_SERVER_EVENTS:
+            raise ValueError("This chat event is not server-sendable.")
+
+        schema = OUTGOING_CHAT_PAYLOAD_SCHEMAS[event_type]
+        validated = schema.model_validate(payload_data)
+        payload_session_id = getattr(validated, "session_id", None)
+        if payload_session_id is not None and payload_session_id != session_id:
+            raise ValueError("Chat payload session mismatch.")
+
+        if isinstance(validated, ChatMessageResponse):
+            if event_type == WebSocketEventType.CHAT_SYSTEM_MESSAGE:
+                if (validated.source != ChatMessageSource.SERVER
+                    or validated.message_type != PersistentChatMessageType.SYSTEM
+                    or sender_id is not None):
+                    raise ValueError("Invalid system message envelope.")
+            elif (validated.source != ChatMessageSource.CLIENT
+                  or validated.sender_id != sender_id):
+                raise ValueError("Invalid client message envelope.")
+
+        if isinstance(validated, ChatTypingResponse):
+            if validated.user_id != sender_id:
+                raise ValueError("Typing participant mismatch.")
+            if validated.is_typing != (event_type == WebSocketEventType.CHAT_TYPING_START):
+                raise ValueError("Typing event direction mismatch.")
+
+        if isinstance(validated, ChatTypingStateResponse):
+            if any(p.session_id != session_id or not p.is_typing for p in validated.participants):
+                raise ValueError("Invalid typing state participants.")
+
+        payload_data = validated.model_dump(mode="json")
+
+    if event_type in WEBRTC_ALL_EVENTS or event_type in MEDIA_ALL_EVENTS:
+        schema = OUTGOING_WEBRTC_PAYLOAD_SCHEMAS.get(event_type)
+        if schema is None:
+            raise ValueError("This WebRTC event is not server-sendable.")
+        if session_id is None:
+            raise ValueError("WebRTC messages require a session ID.")
+        validated = schema.model_validate(payload_data)
+        if isinstance(validated, (WebRTCOfferRequest, WebRTCAnswerRequest, WebRTCICECandidateRequest)):
+            if sender_id is None:
+                raise ValueError("Forwarded signaling requires a sender ID.")
+        else:
+            if validated.session_id != session_id:
+                raise ValueError("WebRTC payload session mismatch.")
+            if sender_id is not None:
+                raise ValueError("Server WebRTC snapshots and errors cannot have a sender ID.")
+        payload_data = validated.model_dump(mode="json")
+
+    return WebSocketOutgoingMessage(
+        type=event_type,
+        session_id=session_id,
+        sender_id=sender_id,
+        request_id=request_id,
+        payload=payload_data,
+    )
+
+========== backend/app/websocket/authentication.py ==========
+
+import asyncio
+import logging
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from uuid import UUID
+
+from fastapi import (
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+
+from pydantic import ValidationError
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from anyio import to_thread
+
+from app.core.config import settings
+
+from app.core.security import verify_access_token
+
+from app.db.database import AsyncSessionLocal
+
+from app.models.session import SessionStatus
+
+from app.schemas.session import SessionAccessResponse
+
+from app.services.user_service import user_service
+
+from app.services.session_access_service import (
+    session_access_service,
+)
+
+from app.websocket.constants import (
+    WEBSOCKET_AUTH_TIMEOUT_SECONDS,
+    WEBSOCKET_MAX_MESSAGE_SIZE_BYTES,
+    WebSocketEventType,
+    WebSocketErrorCode,
+    WebSocketCloseCode,
+    ParticipantRole,
+)
+
+from app.websocket.schemas import (
+    AuthenticationPayload,
+    AuthenticationSuccessPayload,
+    ErrorPayload,
+    WebSocketIncomingMessage,
+    parse_incoming_message,
+    create_outgoing_message,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# WebSocket Authentication Exception
+# ==========================================
+
+class WebSocketAuthenticationError(Exception):
+
+    def __init__(
+        self,
+        *,
+        code: WebSocketErrorCode,
+        message: str,
+        close_code: WebSocketCloseCode,
+    ) -> None:
+
+        super().__init__(message)
+
+        self.code = code
+
+        self.message = message
+
+        self.close_code = close_code
+
+
+# ==========================================
+# Authenticated WebSocket User
+# ==========================================
+
+@dataclass(frozen=True, slots=True)
+class WebSocketAuthenticatedUser:
+
+    user_id: UUID
+
+    session_id: UUID
+
+    full_name: str
+
+    role: ParticipantRole
+
+    avatar_url: str | None
+
+    token_expires_at: datetime
+
+    session_access: SessionAccessResponse
+
+    @property
+    def is_token_expired(self) -> bool:
+
+        return (
+            datetime.now(timezone.utc)
+            >= self.token_expires_at
+        )
+
+
+# ==========================================
+# WebSocket Authentication Service
+# ==========================================
+
+class WebSocketAuthenticationService:
+
+    # ======================================
+    # Validate WebSocket Origin
+    # ======================================
+
+    def validate_origin(
+        self,
+        websocket: WebSocket,
+    ) -> None:
+
+        origin = websocket.headers.get(
+            "origin",
+        )
+
+        allowed_origins = {
+
+            value.rstrip("/")
+
+            for value in settings.CORS_ORIGINS
+
+            if value and value != "*"
+
+        }
+
+        if (
+            origin is None
+            or origin.rstrip("/") not in allowed_origins
+        ):
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.INVALID_ORIGIN,
+                message="WebSocket origin is not allowed.",
+                close_code=WebSocketCloseCode.FORBIDDEN,
+            )
+
+    # ======================================
+    # Receive Authentication Message
+    # ======================================
+
+    async def receive_authentication_message(
+        self,
+        websocket: WebSocket,
+    ) -> tuple[
+        WebSocketIncomingMessage,
+        AuthenticationPayload,
+    ]:
+
+        frame = await websocket.receive()
+
+        if frame.get("type") == "websocket.disconnect":
+
+            raise WebSocketDisconnect(
+                code=frame.get("code", 1000),
+            )
+
+        raw_message = frame.get("text")
+
+        if not isinstance(raw_message, str):
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.INVALID_MESSAGE,
+                message="Authentication requires a JSON text message.",
+                close_code=WebSocketCloseCode.UNSUPPORTED_DATA,
+            )
+
+        message_size = len(
+            raw_message.encode("utf-8"),
+        )
+
+        if message_size > WEBSOCKET_MAX_MESSAGE_SIZE_BYTES:
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.MESSAGE_TOO_LARGE,
+                message="Authentication message is too large.",
+                close_code=WebSocketCloseCode.MESSAGE_TOO_BIG,
+            )
+
+        try:
+
+            message, payload = parse_incoming_message(
+                raw_message,
+            )
+
+        except (ValidationError, ValueError):
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.INVALID_PAYLOAD,
+                message="Invalid authentication message.",
+                close_code=WebSocketCloseCode.INVALID_PAYLOAD,
+            ) from None
+
+        if (
+            message.type != WebSocketEventType.AUTHENTICATE
+            or not isinstance(payload, AuthenticationPayload)
+        ):
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.AUTHENTICATION_REQUIRED,
+                message="The first message must authenticate the connection.",
+                close_code=WebSocketCloseCode.AUTHENTICATION_REQUIRED,
+            )
+
+        return message, payload
+
+    # ======================================
+    # Verify Supabase JWT
+    # ======================================
+
+    async def verify_token(
+        self,
+        payload: AuthenticationPayload,
+    ) -> tuple[UUID, datetime]:
+
+        access_token = (
+            payload.access_token.get_secret_value()
+        )
+
+        try:
+
+            token_payload = await to_thread.run_sync(
+                verify_access_token,
+                access_token,
+                abandon_on_cancel=True,
+            )
+
+        except HTTPException as exc:
+
+            if (
+                exc.status_code
+                == status.HTTP_503_SERVICE_UNAVAILABLE
+            ):
+
+                raise WebSocketAuthenticationError(
+                    code=WebSocketErrorCode.SERVICE_UNAVAILABLE,
+                    message="Authentication service is temporarily unavailable.",
+                    close_code=WebSocketCloseCode.TRY_AGAIN_LATER,
+                ) from None
+
+            if exc.detail == "Access token has expired.":
+
+                raise WebSocketAuthenticationError(
+                    code=WebSocketErrorCode.TOKEN_EXPIRED,
+                    message="Access token has expired.",
+                    close_code=WebSocketCloseCode.AUTHENTICATION_REQUIRED,
+                ) from None
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.INVALID_TOKEN,
+                message="Invalid authentication credentials.",
+                close_code=WebSocketCloseCode.AUTHENTICATION_REQUIRED,
+            ) from None
+
+        try:
+
+            user_id = UUID(
+                str(token_payload["sub"]),
+            )
+
+            expires_at = datetime.fromtimestamp(
+                int(token_payload["exp"]),
+                tz=timezone.utc,
+            )
+
+        except (
+            KeyError,
+            ValueError,
+            TypeError,
+            OverflowError,
+            OSError,
+        ):
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.INVALID_TOKEN,
+                message="Invalid token claims.",
+                close_code=WebSocketCloseCode.AUTHENTICATION_REQUIRED,
+            ) from None
+
+        # Do not apply JWT clock-skew leeway to
+        # the lifetime of an active connection.
+
+        if datetime.now(timezone.utc) >= expires_at:
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.TOKEN_EXPIRED,
+                message="Access token has expired.",
+                close_code=WebSocketCloseCode.AUTHENTICATION_REQUIRED,
+            )
+
+        return user_id, expires_at
+
+    # ======================================
+    # Validate Session Access
+    # ======================================
+
+    def validate_session_access(
+        self,
+        access: SessionAccessResponse,
+    ) -> None:
+
+        if access.permissions.can_join:
+
+            return
+
+        if access.status == SessionStatus.COMPLETED:
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.SESSION_ENDED,
+                message="This session has ended.",
+                close_code=WebSocketCloseCode.SESSION_ENDED,
+            )
+
+        if access.status == SessionStatus.CANCELLED:
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.SESSION_NOT_AVAILABLE,
+                message="This session has been cancelled.",
+                close_code=WebSocketCloseCode.SESSION_CANCELLED,
+            )
+
+        if access.status == SessionStatus.EXPIRED:
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.SESSION_NOT_AVAILABLE,
+                message="This session has expired.",
+                close_code=WebSocketCloseCode.SESSION_EXPIRED,
+            )
+
+        raise WebSocketAuthenticationError(
+            code=WebSocketErrorCode.SESSION_NOT_AVAILABLE,
+            message="This session is not currently available to join.",
+            close_code=WebSocketCloseCode.SESSION_NOT_AVAILABLE,
+        )
+
+    # ======================================
+    # Validate User and Session Membership
+    # ======================================
+
+    async def authenticate_user(
+        self,
+        *,
+        user_id: UUID,
+        session_id: UUID,
+        token_expires_at: datetime,
+    ) -> WebSocketAuthenticatedUser:
+
+        try:
+
+            async with AsyncSessionLocal() as db:
+
+                current_user = (
+                    await user_service.get_active_user(
+                        db=db,
+                        user_id=user_id,
+                    )
+                )
+
+                if current_user.role not in {
+                    "mentor",
+                    "student",
+                }:
+
+                    raise WebSocketAuthenticationError(
+                        code=WebSocketErrorCode.FORBIDDEN,
+                        message="You cannot access this session.",
+                        close_code=WebSocketCloseCode.FORBIDDEN,
+                    )
+
+                # Capture user details before the access
+                # service commits its database transaction.
+
+                full_name = current_user.full_name
+
+                avatar_url = current_user.avatar_url
+
+                role = ParticipantRole(
+                    current_user.role,
+                )
+
+                session_access = (
+                    await session_access_service
+                    .get_session_access(
+                        db=db,
+                        current_user=current_user,
+                        session_id=session_id,
+                    )
+                )
+
+                self.validate_session_access(
+                    session_access,
+                )
+
+                if session_access.role != role.value:
+
+                    raise WebSocketAuthenticationError(
+                        code=WebSocketErrorCode.FORBIDDEN,
+                        message="Invalid session participant role.",
+                        close_code=WebSocketCloseCode.FORBIDDEN,
+                    )
+
+                if (
+                    datetime.now(timezone.utc)
+                    >= token_expires_at
+                ):
+
+                    raise WebSocketAuthenticationError(
+                        code=WebSocketErrorCode.TOKEN_EXPIRED,
+                        message="Access token has expired.",
+                        close_code=WebSocketCloseCode.AUTHENTICATION_REQUIRED,
+                    )
+
+                return WebSocketAuthenticatedUser(
+                    user_id=user_id,
+                    session_id=session_id,
+                    full_name=full_name,
+                    role=role,
+                    avatar_url=avatar_url,
+                    token_expires_at=token_expires_at,
+                    session_access=session_access,
+                )
+
+        except HTTPException as exc:
+
+            if exc.status_code == status.HTTP_404_NOT_FOUND:
+
+                raise WebSocketAuthenticationError(
+                    code=WebSocketErrorCode.SESSION_NOT_FOUND,
+                    message="Session is unavailable or access is denied.",
+                    close_code=WebSocketCloseCode.SESSION_NOT_FOUND,
+                ) from None
+
+            if exc.status_code in {
+                status.HTTP_401_UNAUTHORIZED,
+                status.HTTP_403_FORBIDDEN,
+            }:
+
+                raise WebSocketAuthenticationError(
+                    code=WebSocketErrorCode.FORBIDDEN,
+                    message="You are not authorized to access this session.",
+                    close_code=WebSocketCloseCode.FORBIDDEN,
+                ) from None
+
+            if exc.status_code == status.HTTP_409_CONFLICT:
+
+                raise WebSocketAuthenticationError(
+                    code=WebSocketErrorCode.SESSION_NOT_AVAILABLE,
+                    message="Session is not currently available.",
+                    close_code=WebSocketCloseCode.SESSION_NOT_AVAILABLE,
+                ) from None
+
+            if exc.status_code >= 500:
+
+                raise WebSocketAuthenticationError(
+                    code=WebSocketErrorCode.SERVICE_UNAVAILABLE,
+                    message="Session authorization is temporarily unavailable.",
+                    close_code=WebSocketCloseCode.TRY_AGAIN_LATER,
+                ) from None
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.FORBIDDEN,
+                message="Session authorization failed.",
+                close_code=WebSocketCloseCode.FORBIDDEN,
+            ) from None
+
+        except SQLAlchemyError:
+
+            logger.warning(
+                "Database error during WebSocket authentication."
+            )
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.SERVICE_UNAVAILABLE,
+                message="Authentication service is temporarily unavailable.",
+                close_code=WebSocketCloseCode.TRY_AGAIN_LATER,
+            ) from None
+
+    # ======================================
+    # Complete Authentication Process
+    # ======================================
+
+    async def _authenticate(
+        self,
+        *,
+        websocket: WebSocket,
+        session_id: UUID,
+    ) -> tuple[
+        WebSocketAuthenticatedUser,
+        UUID,
+    ]:
+
+        message, payload = (
+            await self.receive_authentication_message(
+                websocket,
+            )
+        )
+
+        user_id, token_expires_at = (
+            await self.verify_token(
+                payload,
+            )
+        )
+
+        authenticated_user = (
+            await self.authenticate_user(
+                user_id=user_id,
+                session_id=session_id,
+                token_expires_at=token_expires_at,
+            )
+        )
+
+        return (
+            authenticated_user,
+            message.request_id,
+        )
+
+    # ======================================
+    # Authenticate With Timeout
+    # ======================================
+
+    async def authenticate(
+        self,
+        *,
+        websocket: WebSocket,
+        session_id: UUID,
+    ) -> tuple[
+        WebSocketAuthenticatedUser,
+        UUID,
+    ]:
+
+        try:
+
+            async with asyncio.timeout(
+                WEBSOCKET_AUTH_TIMEOUT_SECONDS,
+            ):
+
+                return await self._authenticate(
+                    websocket=websocket,
+                    session_id=session_id,
+                )
+
+        except TimeoutError:
+
+            raise WebSocketAuthenticationError(
+                code=WebSocketErrorCode.AUTHENTICATION_TIMEOUT,
+                message="WebSocket authentication timed out.",
+                close_code=WebSocketCloseCode.AUTHENTICATION_TIMEOUT,
+            ) from None
+
+    # ======================================
+    # Send Authentication Success
+    # ======================================
+
+    async def send_authentication_success(
+        self,
+        *,
+        websocket: WebSocket,
+        authenticated_user: WebSocketAuthenticatedUser,
+        connection_id: UUID,
+        request_id: UUID,
+    ) -> None:
+
+        payload = AuthenticationSuccessPayload(
+            connection_id=connection_id,
+            user_id=authenticated_user.user_id,
+            session_id=authenticated_user.session_id,
+            role=authenticated_user.role,
+            token_expires_at=(
+                authenticated_user.token_expires_at
+            ),
+        )
+
+        message = create_outgoing_message(
+            WebSocketEventType.AUTH_SUCCESS,
+            payload=payload,
+            session_id=authenticated_user.session_id,
+            request_id=request_id,
+        )
+
+        await asyncio.wait_for(
+            websocket.send_text(
+                message.model_dump_json(),
+            ),
+            timeout=5,
+        )
+
+    # ======================================
+    # Send Authentication Error and Close
+    # ======================================
+
+    async def send_authentication_error(
+        self,
+        *,
+        websocket: WebSocket,
+        error: WebSocketAuthenticationError,
+        session_id: UUID | None = None,
+        request_id: UUID | None = None,
+    ) -> None:
+
+        payload = ErrorPayload(
+            code=error.code,
+            message=error.message,
+            recoverable=False,
+        )
+
+        message = create_outgoing_message(
+            WebSocketEventType.AUTH_ERROR,
+            payload=payload,
+            session_id=session_id,
+            request_id=request_id,
+        )
+
+        try:
+
+            await asyncio.wait_for(
+                websocket.send_text(
+                    message.model_dump_json(),
+                ),
+                timeout=5,
+            )
+
+        except (
+            WebSocketDisconnect,
+            RuntimeError,
+            OSError,
+            TimeoutError,
+        ):
+
+            pass
+
+        finally:
+
+            try:
+
+                await asyncio.wait_for(
+                    websocket.close(
+                        code=int(error.close_code),
+                        reason=error.code.value,
+                    ),
+                    timeout=5,
+                )
+
+            except (
+                WebSocketDisconnect,
+                RuntimeError,
+                OSError,
+                TimeoutError,
+            ):
+
+                pass
+
+
+# ==========================================
+# Global Authentication Service
+# ==========================================
+
+websocket_authentication_service = (
+    WebSocketAuthenticationService()
+)
+
+========== backend/app/websocket/events.py ==========
+import logging
+
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
+
+from app.db.database import AsyncSessionLocal
+
+from app.models.session import SessionStatus
+
+from app.schemas.session import SessionAccessResponse
+
+from app.services.session_service import session_service
+
+from app.websocket.connection import WebSocketConnection
+
+from app.websocket.manager import websocket_manager
+
+from app.websocket.permissions import (
+    websocket_permission_service,
+)
+
+from app.websocket.constants import (
+    RoomState,
+    ParticipantRole,
+    WebSocketEventType,
+    WebSocketErrorCode,
+    WebSocketCloseCode,
+    EVENT_CAPABILITY_MAP,
+    SESSION_TIME_WARNING_THRESHOLDS,
+)
+
+from app.websocket.schemas import (
+    WebSocketPayload,
+    ParticipantInfo,
+    ParticipantPresencePayload,
+    RoomStatePayload,
+    SessionStatusPayload,
+    PermissionsUpdatedPayload,
+    SessionTimeWarningPayload,
+    RoomClosedPayload,
+    HeartbeatPayload,
+    ErrorPayload,
+    AcknowledgementPayload,
+    create_outgoing_message,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# WebSocket Event Service
+# ==========================================
+
+class WebSocketEventService:
+
+    # ======================================
+    # Current UTC Time
+    # ======================================
+
+    def get_current_time(self) -> datetime:
+
+        return datetime.now(timezone.utc)
+
+    # ======================================
+    # Send Event to Individual Connection
+    # ======================================
+
+    async def send_event(
+        self,
+        *,
+        connection: WebSocketConnection,
+        event_type: WebSocketEventType,
+        payload: WebSocketPayload | dict[str, Any] | None = None,
+        request_id: UUID | None = None,
+        sender_id: UUID | None = None,
+    ) -> bool:
+
+        message = create_outgoing_message(
+            event_type,
+            payload=payload,
+            session_id=connection.session_id,
+            sender_id=sender_id,
+            request_id=request_id,
+        )
+
+        return await websocket_manager.send_to_connection(
+            connection=connection,
+            message=message,
+        )
+
+    # ======================================
+    # Broadcast Event to Session Room
+    # ======================================
+
+    async def broadcast_event(
+        self,
+        *,
+        session_id: UUID,
+        event_type: WebSocketEventType,
+        payload: WebSocketPayload | dict[str, Any] | None = None,
+        exclude_user_id: UUID | None = None,
+        exclude_connection_id: UUID | None = None,
+        source_connection: WebSocketConnection | None = None,
+        request_id: UUID | None = None,
+    ) -> int:
+
+        if source_connection is not None:
+
+            if source_connection.session_id != session_id:
+
+                return 0
+
+            if not await websocket_manager.is_current_connection(
+                source_connection,
+            ):
+
+                return 0
+
+        message = create_outgoing_message(
+            event_type,
+            payload=payload,
+            session_id=session_id,
+            sender_id=(
+                source_connection.user_id
+                if source_connection is not None
+                else None
+            ),
+            request_id=request_id,
+        )
+
+        return await websocket_manager.broadcast(
+            session_id=session_id,
+            message=message,
+            exclude_user_id=exclude_user_id,
+            exclude_connection_id=exclude_connection_id,
+            source_connection=source_connection,
+        )
+
+    # ======================================
+    # Forward Authorized Participant Event
+    # ======================================
+
+    async def forward_participant_event(
+        self,
+        *,
+        connection: WebSocketConnection,
+        event_type: WebSocketEventType,
+        payload: WebSocketPayload,
+        request_id: UUID | None = None,
+    ) -> int:
+
+        capability = EVENT_CAPABILITY_MAP.get(
+            event_type,
+        )
+
+        if capability is None:
+
+            raise ValueError(
+                "This event cannot be forwarded."
+            )
+
+        await websocket_permission_service.authorize_event(
+            connection=connection,
+            event_type=event_type,
+        )
+
+        message = create_outgoing_message(
+            event_type,
+            payload=payload,
+            session_id=connection.session_id,
+            sender_id=connection.user_id,
+            request_id=request_id,
+        )
+
+        participants = (
+            await websocket_manager.get_room_connections(
+                connection.session_id,
+            )
+        )
+
+        delivered = 0
+
+        for participant in participants:
+
+            if participant.user_id == connection.user_id:
+
+                continue
+
+            if participant.is_token_expired:
+
+                continue
+
+            access = participant.session_access
+
+            if not access.permissions.can_join:
+
+                continue
+
+            if access.status != SessionStatus.IN_PROGRESS:
+
+                continue
+
+            now = self.get_current_time()
+
+            if not (
+                access.scheduled_start
+                <= now
+                < access.scheduled_end
+            ):
+
+                continue
+
+            if not websocket_permission_service.has_capability(
+                access,
+                capability,
+            ):
+
+                continue
+
+            if not await websocket_manager.is_current_connection(
+                connection,
+            ):
+
+                break
+
+            queued = await websocket_manager.send_to_connection(
+                connection=participant,
+                message=message,
+            )
+
+            if queued:
+
+                delivered += 1
+
+        return delivered
+
+    # ======================================
+    # Send Structured Error
+    # ======================================
+
+    async def send_error(
+        self,
+        *,
+        connection: WebSocketConnection,
+        code: WebSocketErrorCode,
+        message: str,
+        recoverable: bool = True,
+        request_id: UUID | None = None,
+    ) -> bool:
+
+        payload = ErrorPayload(
+            code=code,
+            message=message,
+            recoverable=recoverable,
+        )
+
+        return await self.send_event(
+            connection=connection,
+            event_type=WebSocketEventType.ERROR,
+            payload=payload,
+            request_id=request_id,
+        )
+
+    # ======================================
+    # Send Acknowledgement
+    # ======================================
+
+    async def send_acknowledgement(
+        self,
+        *,
+        connection: WebSocketConnection,
+        request_id: UUID,
+        success: bool = True,
+        message: str | None = None,
+    ) -> bool:
+
+        payload = AcknowledgementPayload(
+            request_id=request_id,
+            success=success,
+            message=message,
+        )
+
+        return await self.send_event(
+            connection=connection,
+            event_type=(
+                WebSocketEventType.ACKNOWLEDGEMENT
+            ),
+            payload=payload,
+            request_id=request_id,
+        )
+
+    # ======================================
+    # Send Heartbeat Ping
+    # ======================================
+
+    async def send_ping(
+        self,
+        connection: WebSocketConnection,
+    ) -> bool:
+
+        nonce = (
+            connection.create_heartbeat_challenge()
+        )
+
+        payload = HeartbeatPayload(
+            nonce=nonce,
+        )
+
+        return await self.send_event(
+            connection=connection,
+            event_type=WebSocketEventType.PING,
+            payload=payload,
+        )
+
+    # ======================================
+    # Send Heartbeat Pong
+    # ======================================
+
+    async def send_pong(
+        self,
+        *,
+        connection: WebSocketConnection,
+        nonce: UUID | None = None,
+        request_id: UUID | None = None,
+    ) -> bool:
+
+        payload = HeartbeatPayload(
+            nonce=nonce,
+        )
+
+        return await self.send_event(
+            connection=connection,
+            event_type=WebSocketEventType.PONG,
+            payload=payload,
+            request_id=request_id,
+        )
+
+    # ======================================
+    # Retrieve All Session Participants
+    # ======================================
+
+    async def get_session_participants(
+        self,
+        connection: WebSocketConnection,
+    ) -> list[ParticipantInfo]:
+
+        await websocket_permission_service.validate_connection(
+            connection,
+        )
+
+        async with AsyncSessionLocal() as db:
+
+            session = (
+                await session_service.get_session_by_id(
+                    db=db,
+                    session_id=connection.session_id,
+                    load_relationships=True,
+                )
+            )
+
+            if session is None:
+
+                return []
+
+            if connection.user_id not in {
+                session.mentor_id,
+                session.student_id,
+            }:
+
+                return []
+
+            participants = [
+
+                ParticipantInfo(
+                    user_id=session.mentor.id,
+                    full_name=session.mentor.full_name,
+                    role=ParticipantRole.MENTOR,
+                    avatar_url=session.mentor.avatar_url,
+                ),
+
+                ParticipantInfo(
+                    user_id=session.student.id,
+                    full_name=session.student.full_name,
+                    role=ParticipantRole.STUDENT,
+                    avatar_url=session.student.avatar_url,
+                ),
+
+            ]
+
+        online_participants = (
+            await websocket_manager.get_room_participants(
+                connection.session_id,
+            )
+        )
+
+        online_map = {
+
+            participant.user_id: participant
+
+            for participant in online_participants
+
+        }
+
+        return [
+
+            online_map.get(
+                participant.user_id,
+                participant,
+            )
+
+            for participant in participants
+
+        ]
+
+    # ======================================
+    # Send Current Room State
+    # ======================================
+
+    async def send_room_state(
+        self,
+        connection: WebSocketConnection,
+    ) -> bool:
+
+        access = (
+            await websocket_permission_service
+            .refresh_session_access(
+                connection,
+            )
+        )
+
+        participants = (
+            await self.get_session_participants(
+                connection,
+            )
+        )
+
+        async with AsyncSessionLocal() as db:
+
+            session = (
+                await session_service.get_session_by_id(
+                    db=db,
+                    session_id=connection.session_id,
+                    load_relationships=False,
+                )
+            )
+
+            if session is None:
+
+                return False
+
+            programming_language = (
+                session.programming_language
+            )
+
+        payload = RoomStatePayload(
+            session_id=connection.session_id,
+            room_state=(
+                websocket_permission_service.get_room_state(
+                    access,
+                )
+            ),
+            session_status=access.status,
+            programming_language=programming_language,
+            scheduled_start=access.scheduled_start,
+            scheduled_end=access.scheduled_end,
+            remaining_seconds=(
+                websocket_permission_service
+                .get_remaining_seconds(access)
+            ),
+            participants=participants,
+            permissions=access.permissions,
+        )
+
+        return await self.send_event(
+            connection=connection,
+            event_type=WebSocketEventType.ROOM_STATE,
+            payload=payload,
+        )
+
+    # ======================================
+    # Broadcast Room State
+    # ======================================
+
+    async def broadcast_room_state(
+        self,
+        session_id: UUID,
+    ) -> int:
+
+        connections = (
+            await websocket_manager.get_room_connections(
+                session_id,
+            )
+        )
+
+        delivered = 0
+
+        for connection in connections:
+
+            if await self.send_room_state(
+                connection,
+            ):
+
+                delivered += 1
+
+        return delivered
+
+    # ======================================
+    # Notify Connection Joined Room
+    # ======================================
+
+    async def send_room_joined(
+        self,
+        connection: WebSocketConnection,
+    ) -> bool:
+
+        return await self.send_event(
+            connection=connection,
+            event_type=WebSocketEventType.ROOM_JOINED,
+            payload={
+                "connection_id": str(
+                    connection.connection_id,
+                ),
+                "user_id": str(
+                    connection.user_id,
+                ),
+                "role": connection.role.value,
+                "connected_at": (
+                    connection.connected_at.isoformat()
+                ),
+            },
+        )
+
+    # ======================================
+    # Notify Participant Joined
+    # ======================================
+
+    async def notify_participant_joined(
+        self,
+        connection: WebSocketConnection,
+    ) -> int:
+
+        payload = ParticipantPresencePayload(
+            participant=(
+                connection.to_participant_info()
+            ),
+        )
+
+        delivered = await self.broadcast_event(
+            session_id=connection.session_id,
+            event_type=(
+                WebSocketEventType.PARTICIPANT_JOINED
+            ),
+            payload=payload,
+            exclude_user_id=connection.user_id,
+            source_connection=connection,
+        )
+
+        if await websocket_manager.is_current_connection(connection):
+            await self.publish_chat_system_event(
+                "participant_joined", session_id=connection.session_id,
+                user_id=connection.user_id, connection_id=connection.connection_id,
+                role=connection.role.value,
+            )
+        return delivered
+
+    # ======================================
+    # Notify Participant Left
+    # ======================================
+
+    async def notify_participant_left(
+        self,
+        connection: WebSocketConnection,
+    ) -> int:
+
+        # Do not announce an offline participant
+        # if a replacement connection already exists.
+
+        replacement = (
+            await websocket_manager.get_connection(
+                session_id=connection.session_id,
+                user_id=connection.user_id,
+            )
+        )
+
+        if replacement is not None:
+
+            return 0
+
+        participant = ParticipantInfo(
+            user_id=connection.user_id,
+            full_name=connection.full_name,
+            role=connection.role,
+            avatar_url=connection.avatar_url,
+            is_online=False,
+            connected_at=None,
+        )
+
+        payload = ParticipantPresencePayload(
+            participant=participant,
+        )
+
+        delivered = await self.broadcast_event(
+            session_id=connection.session_id,
+            event_type=(
+                WebSocketEventType.PARTICIPANT_LEFT
+            ),
+            payload=payload,
+            exclude_user_id=connection.user_id,
+        )
+
+        if await websocket_manager.get_connection(
+            session_id=connection.session_id, user_id=connection.user_id,
+        ) is None:
+            await self.publish_chat_system_event(
+                "participant_left", session_id=connection.session_id,
+                user_id=connection.user_id, connection_id=connection.connection_id,
+                role=connection.role.value,
+            )
+        return delivered
+
+    # ======================================
+    # Broadcast Participant Presence
+    # ======================================
+
+    async def broadcast_presence(
+        self,
+        session_id: UUID,
+    ) -> int:
+
+        connections = (
+            await websocket_manager.get_room_connections(
+                session_id,
+            )
+        )
+
+        if not connections:
+
+            return 0
+
+        participants = (
+            await self.get_session_participants(
+                connections[0],
+            )
+        )
+
+        return await self.broadcast_event(
+            session_id=session_id,
+            event_type=WebSocketEventType.PRESENCE_UPDATE,
+            payload={
+                "participants": [
+
+                    participant.model_dump(
+                        mode="json",
+                    )
+
+                    for participant in participants
+
+                ],
+                "online_count": sum(
+                    participant.is_online
+                    for participant in participants
+                ),
+            },
+        )
+
+    # ======================================
+    # Send Updated Session Permissions
+    # ======================================
+
+    async def send_permissions_updated(
+        self,
+        connection: WebSocketConnection,
+    ) -> bool:
+
+        payload = PermissionsUpdatedPayload(
+            permissions=(
+                connection.session_access.permissions
+            ),
+        )
+
+        return await self.send_event(
+            connection=connection,
+            event_type=(
+                WebSocketEventType.PERMISSIONS_UPDATED
+            ),
+            payload=payload,
+        )
+
+    # ======================================
+    # Broadcast Session Status Change
+    # ======================================
+
+    async def broadcast_session_status(
+        self,
+        *,
+        access: SessionAccessResponse,
+        previous_status: SessionStatus | None = None,
+        message: str | None = None,
+    ) -> int:
+
+        room_state = (
+            websocket_permission_service.get_room_state(
+                access,
+            )
+        )
+
+        payload = SessionStatusPayload(
+            session_id=access.session_id,
+            previous_status=previous_status,
+            status=access.status,
+            room_state=room_state,
+            scheduled_start=access.scheduled_start,
+            scheduled_end=access.scheduled_end,
+            message=message,
+        )
+
+        return await self.broadcast_event(
+            session_id=access.session_id,
+            event_type=(
+                WebSocketEventType.SESSION_STATUS_CHANGED
+            ),
+            payload=payload,
+        )
+
+    # ======================================
+    # Notify Session Started
+    # ======================================
+
+    async def notify_session_started(
+        self,
+        access: SessionAccessResponse,
+    ) -> int:
+
+        if access.status != SessionStatus.IN_PROGRESS:
+
+            return 0
+
+        if (
+            websocket_permission_service.get_room_state(
+                access,
+            )
+            != RoomState.ACTIVE
+        ):
+
+            return 0
+
+        payload = SessionStatusPayload(
+            session_id=access.session_id,
+            previous_status=SessionStatus.CONFIRMED,
+            status=access.status,
+            room_state=RoomState.ACTIVE,
+            scheduled_start=access.scheduled_start,
+            scheduled_end=access.scheduled_end,
+            message="The mentor has started the session.",
+        )
+
+        delivered = await self.broadcast_event(
+            session_id=access.session_id,
+            event_type=WebSocketEventType.SESSION_STARTED,
+            payload=payload,
+        )
+
+        await self.publish_chat_system_event(
+            "session_started", session_id=access.session_id,
+        )
+        return delivered
+
+    # ======================================
+    # Send Session Time Warnings
+    # ======================================
+
+    async def send_session_time_warnings(
+        self,
+        access: SessionAccessResponse,
+    ) -> int:
+
+        if access.status != SessionStatus.IN_PROGRESS:
+
+            return 0
+
+        remaining_seconds = (
+            websocket_permission_service
+            .get_remaining_seconds(access)
+        )
+
+        if remaining_seconds <= 0:
+
+            return 0
+
+        eligible_thresholds = [
+
+            threshold
+
+            for threshold in SESSION_TIME_WARNING_THRESHOLDS
+
+            if remaining_seconds <= threshold
+
+        ]
+
+        if not eligible_thresholds:
+
+            return 0
+
+        # Send only the most urgent eligible warning.
+
+        threshold = min(
+            eligible_thresholds,
+        )
+
+        should_send = (
+            await websocket_manager.register_time_warning(
+                session_id=access.session_id,
+                threshold_seconds=threshold,
+            )
+        )
+
+        if not should_send:
+
+            return 0
+
+        # Mark older warnings as handled so they
+        # are not delivered after a newer warning.
+
+        for older_threshold in eligible_thresholds:
+
+            if older_threshold != threshold:
+
+                await websocket_manager.register_time_warning(
+                    session_id=access.session_id,
+                    threshold_seconds=older_threshold,
+                )
+
+        if threshold == 300:
+
+            warning_message = (
+                "Your session will end in 5 minutes or less."
+            )
+
+        elif threshold == 60:
+
+            warning_message = (
+                "Your session will end in 1 minute or less."
+            )
+
+        else:
+
+            warning_message = (
+                "Your session is about to end."
+            )
+
+        payload = SessionTimeWarningPayload(
+            remaining_seconds=remaining_seconds,
+            threshold_seconds=threshold,
+            scheduled_end=access.scheduled_end,
+            message=warning_message,
+        )
+
+        delivered = await self.broadcast_event(
+            session_id=access.session_id,
+            event_type=(
+                WebSocketEventType.SESSION_TIME_WARNING
+            ),
+            payload=payload,
+        )
+
+    async def publish_chat_system_event(
+        self, method: str, **kwargs: Any,
+    ) -> int:
+        # Call only after the originating database transaction commits.
+        from app.chat.system import chat_system_message_service
+
+        try:
+            result = await getattr(chat_system_message_service, method)(**kwargs)
+            return result.queued_count if result is not None else 0
+        except Exception as exc:
+            logger.warning("System chat publication failed: %s", type(exc).__name__)
+            return 0
+
+    async def broadcast_system_message(
+        self, *, session_id: UUID, content: str,
+    ) -> int:
+        # Legacy callers have no stable event identity. Do not emit an
+        # invalid text-only chat payload or guess a lifecycle event.
+        logger.warning("Legacy system chat call ignored; use a typed lifecycle event.")
+        return 0
+
+        await self.publish_chat_system_event(
+            "session_time_warning", session_id=access.session_id,
+            remaining_seconds=threshold,
+        )
+        return delivered
+
+    # ======================================
+    # Notify Room Closure
+    # ======================================
+
+    async def notify_room_closed(
+        self,
+        *,
+        session_id: UUID,
+        status: SessionStatus,
+        reason: str,
+    ) -> int:
+
+        payload = RoomClosedPayload(
+            session_id=session_id,
+            status=status,
+            reason=reason,
+        )
+
+        delivered = await self.broadcast_event(
+            session_id=session_id,
+            event_type=WebSocketEventType.ROOM_CLOSED,
+            payload=payload,
+        )
+
+        method = {
+            SessionStatus.COMPLETED: "session_completed",
+            SessionStatus.CANCELLED: "session_cancelled",
+            SessionStatus.EXPIRED: "session_expired",
+        }.get(status)
+        if method is not None:
+            await self.publish_chat_system_event(method, session_id=session_id)
+        return delivered
+
+    # ======================================
+    # Determine Session Close Code
+    # ======================================
+
+    def get_session_close_code(
+        self,
+        status: SessionStatus,
+    ) -> WebSocketCloseCode:
+
+        if status == SessionStatus.COMPLETED:
+
+            return WebSocketCloseCode.SESSION_ENDED
+
+        if status == SessionStatus.CANCELLED:
+
+            return WebSocketCloseCode.SESSION_CANCELLED
+
+        if status == SessionStatus.EXPIRED:
+
+            return WebSocketCloseCode.SESSION_EXPIRED
+
+        return WebSocketCloseCode.SESSION_NOT_AVAILABLE
+
+    # ======================================
+    # Determine Terminal Session Event
+    # ======================================
+
+    def get_terminal_session_event(
+        self,
+        status: SessionStatus,
+    ) -> WebSocketEventType:
+
+        if status == SessionStatus.COMPLETED:
+
+            return WebSocketEventType.SESSION_COMPLETED
+
+        if status == SessionStatus.CANCELLED:
+
+            return WebSocketEventType.SESSION_CANCELLED
+
+        if status == SessionStatus.EXPIRED:
+
+            return WebSocketEventType.SESSION_EXPIRED
+
+        return WebSocketEventType.SESSION_STATUS_CHANGED
+
+
+# ==========================================
+# Global WebSocket Event Service
+# ==========================================
+
+websocket_event_service = (
+    WebSocketEventService()
+)
+
+
+========== backend/app/websocket/handlers.py ==========
+import logging
+
+from datetime import datetime, timezone
+from uuid import UUID
+
+from fastapi import WebSocketDisconnect
+
+from pydantic import BaseModel, ValidationError
+
+from app.chat.handlers import chat_event_handler
+from app.webrtc.handlers import webrtc_event_handler
+
+from app.collaboration.handlers import (
+    collaboration_event_handler,
+)
+
+from app.websocket.connection import (
+    WebSocketConnection,
+    WebSocketConnectionError,
+)
+
+from app.websocket.manager import websocket_manager
+
+from app.websocket.events import websocket_event_service
+
+from app.websocket.permissions import (
+    WebSocketPermissionError,
+    websocket_permission_service,
+)
+
+from app.websocket.constants import (
+    WebSocketEventType,
+    WebSocketErrorCode,
+    WebSocketCloseCode,
+    WEBSOCKET_MAX_MESSAGE_SIZE_BYTES,
+    CODE_CLIENT_EVENTS,
+    CHAT_CLIENT_EVENTS,
+    WEBRTC_EVENTS,
+    MEDIA_EVENTS,
+)
+
+from app.websocket.schemas import (
+    WebSocketIncomingMessage,
+    WebSocketPayload,
+    HeartbeatPayload,
+    parse_incoming_message,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# WebSocket Message Handler
+# ==========================================
+
+class WebSocketMessageHandler:
+
+    # ======================================
+    # Current UTC Time
+    # ======================================
+
+    def get_current_time(self) -> datetime:
+
+        return datetime.now(timezone.utc)
+
+    # ======================================
+    # Disconnect Connection
+    # ======================================
+
+    async def disconnect(
+        self,
+        connection: WebSocketConnection,
+        *,
+        code: WebSocketCloseCode,
+        reason: str,
+    ) -> None:
+
+        await websocket_manager.disconnect(
+            connection,
+            code=code,
+            reason=reason,
+        )
+
+    # ======================================
+    # Handle Invalid Message
+    # ======================================
+
+    async def handle_invalid_message(
+        self,
+        *,
+        connection: WebSocketConnection,
+        code: WebSocketErrorCode,
+        message: str,
+        request_id: UUID | None = None,
+    ) -> None:
+
+        connection.register_invalid_message()
+
+        if connection.has_exceeded_invalid_messages:
+
+            await self.disconnect(
+                connection,
+                code=WebSocketCloseCode.POLICY_VIOLATION,
+                reason="too_many_invalid_messages",
+            )
+
+            return
+
+        await websocket_event_service.send_error(
+            connection=connection,
+            code=code,
+            message=message,
+            recoverable=True,
+            request_id=request_id,
+        )
+
+    # ======================================
+    # Handle Permission Error
+    # ======================================
+
+    async def handle_permission_error(
+        self,
+        *,
+        connection: WebSocketConnection,
+        error: WebSocketPermissionError,
+        request_id: UUID | None = None,
+    ) -> None:
+
+        if not error.recoverable:
+
+            await self.disconnect(
+                connection,
+                code=(
+                    error.close_code
+                    or WebSocketCloseCode.FORBIDDEN
+                ),
+                reason=error.code.value,
+            )
+
+            return
+
+        await websocket_event_service.send_error(
+            connection=connection,
+            code=error.code,
+            message=error.message,
+            recoverable=True,
+            request_id=request_id,
+        )
+
+    # ======================================
+    # Validate Incoming Message Rate
+    # ======================================
+
+    async def validate_message_rate(
+        self,
+        connection: WebSocketConnection,
+    ) -> bool:
+
+        await websocket_permission_service.validate_connection(
+            connection,
+        )
+
+        websocket_permission_service.validate_session_access(
+            connection.session_access,
+        )
+
+        if connection.allow_incoming_message():
+
+            return True
+
+        # Recheck expiration before treating
+        # a rejected message as a rate violation.
+
+        await websocket_permission_service.validate_connection(
+            connection,
+        )
+
+        websocket_permission_service.validate_session_access(
+            connection.session_access,
+        )
+
+        await self.disconnect(
+            connection,
+            code=WebSocketCloseCode.RATE_LIMIT_EXCEEDED,
+            reason="rate_limit_exceeded",
+        )
+
+        return False
+
+    # ======================================
+    # Handle Raw Incoming Message
+    # ======================================
+
+    async def handle_raw_message(
+        self,
+        *,
+        connection: WebSocketConnection,
+        raw_message: str,
+    ) -> None:
+
+        request_id: UUID | None = None
+
+        try:
+
+            if not await self.validate_message_rate(
+                connection,
+            ):
+
+                return
+
+            message_size = len(
+                raw_message.encode("utf-8"),
+            )
+
+            if (
+                message_size
+                > WEBSOCKET_MAX_MESSAGE_SIZE_BYTES
+            ):
+
+                await self.disconnect(
+                    connection,
+                    code=WebSocketCloseCode.MESSAGE_TOO_BIG,
+                    reason="message_too_large",
+                )
+
+                return
+
+            try:
+
+                message, payload = (
+                    parse_incoming_message(
+                        raw_message,
+                    )
+                )
+
+                request_id = message.request_id
+
+            except (ValidationError, ValueError):
+
+                await self.handle_invalid_message(
+                    connection=connection,
+                    code=WebSocketErrorCode.INVALID_PAYLOAD,
+                    message="Invalid WebSocket message or payload.",
+                )
+
+                return
+
+            await websocket_permission_service.authorize_event(
+                connection=connection,
+                event_type=message.type,
+            )
+
+            await self.dispatch_event(
+                connection=connection,
+                message=message,
+                payload=payload,
+            )
+
+        except WebSocketPermissionError as exc:
+
+            await self.handle_permission_error(
+                connection=connection,
+                error=exc,
+                request_id=request_id,
+            )
+
+        except WebSocketDisconnect:
+
+            raise
+
+        except WebSocketConnectionError:
+
+            await self.disconnect(
+                connection,
+                code=WebSocketCloseCode.INTERNAL_ERROR,
+                reason="connection_error",
+            )
+
+        except Exception as exc:
+
+            # Never log raw client messages,
+            # JWT tokens, SDP or chat content.
+
+            logger.warning(
+                "WebSocket message processing failed: "
+                "connection=%s error=%s",
+                connection.connection_id,
+                type(exc).__name__,
+            )
+
+            await self.disconnect(
+                connection,
+                code=WebSocketCloseCode.INTERNAL_ERROR,
+                reason="message_processing_failed",
+            )
+
+    # ======================================
+    # Dispatch Incoming Event
+    # ======================================
+
+    async def dispatch_event(
+        self,
+        *,
+        connection: WebSocketConnection,
+        message: WebSocketIncomingMessage,
+        payload: BaseModel,
+    ) -> None:
+
+        event_type = message.type
+
+        # Heartbeat Events
+
+        if event_type in {
+            WebSocketEventType.PING,
+            WebSocketEventType.PONG,
+        }:
+
+            await self.handle_heartbeat(
+                connection=connection,
+                message=message,
+                payload=payload,
+            )
+
+            return
+
+        # Collaborative Code Editor Events
+
+        if event_type in CODE_CLIENT_EVENTS:
+
+            await self.handle_code_event(
+                connection=connection,
+                message=message,
+                payload=payload,
+            )
+
+            return
+
+        # Persistent chat and typing events
+
+        if event_type in CHAT_CLIENT_EVENTS:
+
+            await chat_event_handler.handle_event(
+                connection=connection,
+                event_type=event_type,
+                payload=payload,
+                request_id=message.request_id,
+            )
+
+            return
+
+        # Authorized WebRTC signaling and media controls.
+        if event_type in WEBRTC_EVENTS | MEDIA_EVENTS:
+            await webrtc_event_handler.handle_event(
+                connection=connection,
+                event_type=event_type,
+                payload=payload,
+                request_id=message.request_id,
+            )
+            return
+
+        await self.handle_invalid_message(
+            connection=connection,
+            code=WebSocketErrorCode.UNSUPPORTED_EVENT,
+            message="Unsupported WebSocket event.",
+            request_id=message.request_id,
+        )
+
+    # ======================================
+    # Handle Heartbeat Events
+    # ======================================
+
+    async def handle_heartbeat(
+        self,
+        *,
+        connection: WebSocketConnection,
+        message: WebSocketIncomingMessage,
+        payload: WebSocketPayload,
+    ) -> None:
+
+        if not isinstance(
+            payload,
+            HeartbeatPayload,
+        ):
+
+            await self.handle_invalid_message(
+                connection=connection,
+                code=WebSocketErrorCode.INVALID_PAYLOAD,
+                message="Invalid heartbeat payload.",
+                request_id=message.request_id,
+            )
+
+            return
+
+        # Client Ping
+
+        if message.type == WebSocketEventType.PING:
+
+            await websocket_event_service.send_pong(
+                connection=connection,
+                nonce=payload.nonce,
+                request_id=message.request_id,
+            )
+
+            return
+
+        # Client Pong
+
+        acknowledged = connection.acknowledge_heartbeat(
+            payload.nonce,
+        )
+
+        if not acknowledged:
+
+            await self.handle_invalid_message(
+                connection=connection,
+                code=WebSocketErrorCode.INVALID_PAYLOAD,
+                message="Invalid heartbeat response.",
+                request_id=message.request_id,
+            )
+
+    # ======================================
+    # Handle Collaborative Code Events
+    # ======================================
+
+    async def handle_code_event(
+        self,
+        *,
+        connection: WebSocketConnection,
+        message: WebSocketIncomingMessage,
+        payload: BaseModel,
+    ) -> None:
+
+        await collaboration_event_handler.handle_event(
+            connection=connection,
+            event_type=message.type,
+            payload=payload,
+            request_id=message.request_id,
+        )
+
+    # ======================================
+
+    # ======================================
+
+    # ======================================
+    # Receive WebSocket Messages
+    # ======================================
+
+    async def receive_messages(
+        self,
+        connection: WebSocketConnection,
+    ) -> None:
+
+        while connection.is_connected:
+
+            frame = await connection.websocket.receive()
+
+            if frame.get("type") == "websocket.disconnect":
+
+                raise WebSocketDisconnect(
+                    code=frame.get("code", 1000),
+                )
+
+            if frame.get("type") != "websocket.receive":
+
+                await self.disconnect(
+                    connection,
+                    code=WebSocketCloseCode.PROTOCOL_ERROR,
+                    reason="invalid_websocket_frame",
+                )
+
+                return
+
+            raw_message = frame.get("text")
+
+            # Our WebSocket protocol accepts
+            # JSON text messages only.
+
+            if not isinstance(raw_message, str):
+
+                await self.disconnect(
+                    connection,
+                    code=WebSocketCloseCode.UNSUPPORTED_DATA,
+                    reason="unsupported_message_format",
+                )
+
+                return
+
+            await self.handle_raw_message(
+                connection=connection,
+                raw_message=raw_message,
+            )
+
+
+# ==========================================
+# Global WebSocket Message Handler
+# ==========================================
+
+websocket_message_handler = (
+    WebSocketMessageHandler()
+)
+
+========== frontend/src/config/websocket.ts ==========
+
+import env from "./env";
+
+import {
+  WS_ENDPOINTS,
+} from "../api/endpoints";
+
+/* ==========================================
+   WebSocket Configuration
+========================================== */
+
+export const WEBSOCKET_CONFIG = Object.freeze({
+  BASE_URL: env.WS_BASE_URL,
+
+  /* ========================================
+     Connection Configuration
+  ======================================== */
+
+  CONNECTION_TIMEOUT_MS: 10_000,
+
+  AUTH_TIMEOUT_MS: 10_000,
+
+  /* ========================================
+     Heartbeat Configuration
+
+     Matches the backend configuration.
+  ======================================== */
+
+  HEARTBEAT_INTERVAL_MS: 20_000,
+
+  HEARTBEAT_TIMEOUT_MS: 45_000,
+
+  /* ========================================
+     Reconnection Configuration
+  ======================================== */
+
+  RECONNECT_INTERVAL_MS:
+    env.WS_RECONNECT_INTERVAL,
+
+  MAX_RECONNECT_ATTEMPTS:
+    env.WS_MAX_RECONNECT_ATTEMPTS,
+
+  /* ========================================
+     WebSocket Close Codes
+  ======================================== */
+
+  CLOSE_CODES: Object.freeze({
+    NORMAL_CLOSURE: 1000,
+
+    GOING_AWAY: 1001,
+
+    PROTOCOL_ERROR: 1002,
+
+    ABNORMAL_CLOSURE: 1006,
+
+    INTERNAL_ERROR: 1011,
+
+    HEARTBEAT_TIMEOUT: 4411,
+  }),
+
+  /* ========================================
+     Real-Time Feature Configuration
+  ======================================== */
+
+  FEATURES: Object.freeze({
+    COLLABORATION:
+      env.ENABLE_COLLABORATION,
+
+    CHAT:
+      env.ENABLE_CHAT,
+
+    VIDEO_CALL:
+      env.ENABLE_VIDEO_CALL,
+
+    SCREEN_SHARE:
+      env.ENABLE_SCREEN_SHARE,
+  }),
+});
+
+/* ==========================================
+   Session Identifier Validation
+========================================== */
+
+const SESSION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidSessionId(
+  sessionId: unknown,
+): sessionId is string {
+  return (
+    typeof sessionId === "string" &&
+    SESSION_ID_PATTERN.test(sessionId)
+  );
+}
+
+/* ==========================================
+   Build Session WebSocket URL
+
+   Authentication tokens must never be
+   included in the WebSocket URL.
+========================================== */
+
+export function getSessionWebSocketUrl(
+  sessionId: string,
+): string {
+  if (!isValidSessionId(sessionId)) {
+    throw new Error(
+      "Invalid WebSocket session identifier.",
+    );
+  }
+
+  const baseUrl = new URL(
+    WEBSOCKET_CONFIG.BASE_URL,
+  );
+
+  const url = new URL(
+    WS_ENDPOINTS.SESSION(sessionId),
+  );
+
+  const basePath = baseUrl.pathname.replace(
+    /\/+$/,
+    "",
+  );
+
+  const expectedPath =
+    `${basePath}/sessions/${sessionId}`;
+
+  if (
+    url.origin !== baseUrl.origin ||
+    url.pathname !== expectedPath ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      "Invalid WebSocket session endpoint.",
+    );
+  }
+
+  if (
+    url.protocol !== "ws:" &&
+    url.protocol !== "wss:"
+  ) {
+    throw new Error(
+      "Unsupported WebSocket protocol.",
+    );
+  }
+
+  if (
+    env.IS_PRODUCTION &&
+    url.protocol !== "wss:"
+  ) {
+    throw new Error(
+      "Production WebSocket connections must use WSS.",
+    );
+  }
+
+  return url.toString();
+}
+
+/* ==========================================
+   WebSocket Configuration Types
+========================================== */
+
+export type WebSocketConfig =
+  typeof WEBSOCKET_CONFIG;
+
+export type WebSocketCloseCode =
+  (typeof WEBSOCKET_CONFIG.CLOSE_CODES)[
+    keyof typeof WEBSOCKET_CONFIG.CLOSE_CODES
+  ];
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default WEBSOCKET_CONFIG;    
+
+========== frontend/src/config/env.ts ==========
+
+/* ==========================================
+   Environment Configuration Helpers
+========================================== */
+
+function getString(
+  value: unknown,
+  fallback: string,
+): string {
+  return typeof value === "string" && value.trim()
+    ? value.trim()
+    : fallback;
+}
+
+function getNumber(
+  value: unknown,
+  fallback: number,
+  minimum = 1,
+): number {
+  if (typeof value !== "string" || !value.trim()) {
+    return fallback;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isSafeInteger(parsed) && parsed >= minimum
+    ? parsed
+    : fallback;
+}
+
+function getBoolean(
+  value: unknown,
+  fallback = false,
+): boolean {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+
+  const normalized = value.trim().toLowerCase();
+
+  if (normalized === "true") return true;
+  if (normalized === "false") return false;
+
+  return fallback;
+}
+
+function getUrl(
+  value: unknown,
+  fallback: string,
+  protocols: string[],
+): string {
+  const raw = getString(value, fallback);
+  const url = new URL(raw);
+
+  if (
+    !protocols.includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("Invalid application endpoint URL.");
+  }
+
+  return url.toString().replace(/\/+$/, "");
+}
+
+/* ==========================================
+   Environment Variables
+========================================== */
+
+const variables = import.meta.env;
+
+const appEnvironment = getString(
+  variables.VITE_APP_ENV,
+  variables.MODE,
+);
+
+const backendUrl = getUrl(
+  variables.VITE_BACKEND_URL,
+  "http://localhost:8000",
+  ["http:", "https:"],
+);
+
+const apiBaseUrl = getUrl(
+  variables.VITE_API_BASE_URL,
+  `${backendUrl}/api/v1`,
+  ["http:", "https:"],
+);
+
+const defaultWebSocketUrl =
+  backendUrl.replace(/^http/, "ws") + "/api/v1/ws";
+
+const wsBaseUrl = getUrl(
+  variables.VITE_WS_BASE_URL,
+  defaultWebSocketUrl,
+  ["ws:", "wss:"],
+);
+
+/* ==========================================
+   Centralized Application Configuration
+========================================== */
+
+export const env = Object.freeze({
+  APP_NAME: getString(
+    variables.VITE_APP_NAME,
+    "Mentor Student Platform",
+  ),
+
+  APP_VERSION: getString(
+    variables.VITE_APP_VERSION,
+    "1.0.0",
+  ),
+
+  APP_ENV: appEnvironment,
+
+  IS_DEVELOPMENT: variables.DEV,
+
+  IS_PRODUCTION: variables.PROD,
+
+  /* Backend Configuration */
+
+  BACKEND_URL: backendUrl,
+
+  API_BASE_URL: apiBaseUrl,
+
+  API_TIMEOUT: getNumber(
+    variables.VITE_API_TIMEOUT,
+    30000,
+  ),
+
+  /* WebSocket Configuration */
+
+  WS_BASE_URL: wsBaseUrl,
+
+  WS_RECONNECT_INTERVAL: getNumber(
+    variables.VITE_WS_RECONNECT_INTERVAL,
+    2000,
+  ),
+
+  WS_MAX_RECONNECT_ATTEMPTS: getNumber(
+    variables.VITE_WS_MAX_RECONNECT_ATTEMPTS,
+    5,
+    0,
+  ),
+
+  /* Feature Configuration */
+
+  ENABLE_COLLABORATION: getBoolean(
+    variables.VITE_ENABLE_COLLABORATION,
+    true,
+  ),
+
+  ENABLE_CHAT: getBoolean(
+    variables.VITE_ENABLE_CHAT,
+    true,
+  ),
+
+  ENABLE_VIDEO_CALL: getBoolean(
+    variables.VITE_ENABLE_VIDEO_CALL,
+    true,
+  ),
+
+  ENABLE_SCREEN_SHARE: getBoolean(
+    variables.VITE_ENABLE_SCREEN_SHARE,
+    true,
+  ),
+});
+
+/* ==========================================
+   Production Security Validation
+========================================== */
+
+if (env.IS_PRODUCTION) {
+  if (
+    !env.BACKEND_URL.startsWith("https://") ||
+    !env.API_BASE_URL.startsWith("https://")
+  ) {
+    throw new Error(
+      "Production backend URLs must use HTTPS.",
+    );
+  }
+
+  if (!env.WS_BASE_URL.startsWith("wss://")) {
+    throw new Error(
+      "Production WebSocket URL must use WSS.",
+    );
+  }
+}
+
+/* ==========================================
+   Configuration Type
+========================================== */
+
+export type EnvironmentConfig = typeof env;
+
+export default env;
+

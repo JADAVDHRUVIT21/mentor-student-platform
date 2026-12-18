@@ -1,0 +1,7970 @@
+﻿
+========== D:\mentor-student-platform\backend\app\api\v1\endpoints\chat.py ==========
+
+
+import asyncio
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    Response,
+)
+
+from pydantic import ValidationError
+
+from app.api.dependencies import AuthenticatedUser
+
+from app.core.rate_limiter import limiter
+
+from app.chat.constants import (
+    ChatErrorCode,
+    ChatMessageType,
+    CHAT_DEFAULT_PAGE_SIZE,
+    CHAT_MAX_PAGE_SIZE,
+)
+
+from app.chat.schemas import (
+    ChatHistoryQueryParams,
+    ChatHistoryResponse,
+    ChatMessageResponse,
+    ChatSyncRequest,
+    ChatSyncResponse,
+    ChatStatusResponse,
+    ChatStatisticsResponse,
+)
+
+from app.chat.service import ChatServiceError
+
+from app.chat.history import chat_history_service
+
+from app.chat.snippets import code_snippet_service
+
+
+# ==========================================
+# Chat API Router
+# ==========================================
+
+router = APIRouter(
+    prefix="/sessions",
+    tags=["Real-Time Chat"],
+)
+
+
+# ==========================================
+# Database Sequence Limits
+# ==========================================
+
+MAX_DATABASE_SEQUENCE = (2 ** 63) - 1
+
+
+# ==========================================
+# Convert Chat Errors to HTTP Errors
+# ==========================================
+
+def chat_http_error(
+    error: ChatServiceError,
+) -> HTTPException:
+
+    code = error.code
+
+    if code in {
+        ChatErrorCode.SESSION_NOT_FOUND,
+        ChatErrorCode.MESSAGE_NOT_FOUND,
+    }:
+
+        status_code = 404
+
+    elif code == ChatErrorCode.PERMISSION_DENIED:
+
+        status_code = 403
+
+    elif code in {
+        ChatErrorCode.SESSION_NOT_ACTIVE,
+        ChatErrorCode.SESSION_ENDED,
+        ChatErrorCode.DUPLICATE_MESSAGE_CONFLICT,
+    }:
+
+        status_code = 409
+
+    elif code in {
+        ChatErrorCode.MESSAGE_TOO_LARGE,
+        ChatErrorCode.CODE_SNIPPET_TOO_LARGE,
+    }:
+
+        status_code = 413
+
+    elif code == ChatErrorCode.RATE_LIMIT_EXCEEDED:
+
+        status_code = 429
+
+    elif code in {
+        ChatErrorCode.CHAT_DISABLED,
+        ChatErrorCode.SERVICE_UNAVAILABLE,
+    }:
+
+        status_code = 503
+
+    elif code in {
+        ChatErrorCode.HISTORY_TIMEOUT,
+        ChatErrorCode.PERSISTENCE_TIMEOUT,
+        ChatErrorCode.DELIVERY_TIMEOUT,
+    }:
+
+        status_code = 504
+
+    elif code in {
+        ChatErrorCode.INVALID_MESSAGE,
+        ChatErrorCode.INVALID_MESSAGE_TYPE,
+        ChatErrorCode.EMPTY_MESSAGE,
+        ChatErrorCode.INVALID_CODE_SNIPPET,
+        ChatErrorCode.UNSUPPORTED_LANGUAGE,
+        ChatErrorCode.INVALID_TYPING_EVENT,
+        ChatErrorCode.INVALID_PAGINATION,
+        ChatErrorCode.INVALID_SYSTEM_EVENT,
+    }:
+
+        status_code = 422
+
+    else:
+
+        status_code = 500
+
+    headers = {
+        "Cache-Control": "no-store",
+    }
+
+    if error.retry_after_seconds is not None:
+
+        headers["Retry-After"] = str(
+            error.retry_after_seconds
+        )
+
+    message = (
+        error.message
+        if status_code < 500
+        else "Chat service could not complete the request."
+    )
+
+    return HTTPException(
+        status_code=status_code,
+        detail={
+            "code": code.value,
+            "message": message,
+            "recoverable": error.recoverable,
+            "retry_after_seconds": (
+                error.retry_after_seconds
+            ),
+        },
+        headers=headers,
+    )
+
+
+# ==========================================
+# Execute Chat Service Operation
+# ==========================================
+
+async def chat_response(
+    operation,
+    response: Response,
+):
+
+    response.headers["Cache-Control"] = (
+        "no-store"
+    )
+
+    try:
+
+        return await operation
+
+    except asyncio.CancelledError:
+
+        raise
+
+    except ChatServiceError as exc:
+
+        raise chat_http_error(exc) from exc
+
+
+# ==========================================
+# 1. Retrieve Chat Message History
+# ==========================================
+
+@router.get(
+    "/{session_id}/chat/messages",
+    response_model=ChatHistoryResponse,
+    summary="Retrieve session chat history",
+)
+@limiter.limit("60/minute")
+async def get_chat_history(
+    request: Request,
+    response: Response,
+    session_id: UUID,
+    current_user: AuthenticatedUser,
+    limit: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=CHAT_MAX_PAGE_SIZE,
+        ),
+    ] = CHAT_DEFAULT_PAGE_SIZE,
+    before_sequence: Annotated[
+        int | None,
+        Query(
+            ge=1,
+            le=MAX_DATABASE_SEQUENCE,
+        ),
+    ] = None,
+    after_sequence: Annotated[
+        int | None,
+        Query(
+            ge=0,
+            le=MAX_DATABASE_SEQUENCE,
+        ),
+    ] = None,
+    message_type: ChatMessageType | None = None,
+):
+
+    try:
+
+        query = ChatHistoryQueryParams(
+            limit=limit,
+            before_sequence=before_sequence,
+            after_sequence=after_sequence,
+            message_type=message_type,
+        )
+
+    except ValidationError as exc:
+
+        error = ChatServiceError(
+            code=ChatErrorCode.INVALID_PAGINATION,
+            message="Invalid chat history pagination.",
+        )
+
+        raise chat_http_error(error) from exc
+
+    return await chat_response(
+        chat_history_service.get_history(
+            session_id=session_id,
+            user_id=current_user.id,
+            query=query,
+        ),
+        response,
+    )
+
+
+# ==========================================
+# 2. Retrieve Message by Sequence
+# ==========================================
+
+@router.get(
+    "/{session_id}/chat/messages/sequence/{sequence}",
+    response_model=ChatMessageResponse,
+    summary="Retrieve chat message by sequence",
+)
+@limiter.limit("60/minute")
+async def get_chat_message_by_sequence(
+    request: Request,
+    response: Response,
+    session_id: UUID,
+    sequence: Annotated[
+        int,
+        Path(
+            ge=1,
+            le=MAX_DATABASE_SEQUENCE,
+        ),
+    ],
+    current_user: AuthenticatedUser,
+):
+
+    return await chat_response(
+        chat_history_service.get_message_by_sequence(
+            session_id=session_id,
+            user_id=current_user.id,
+            sequence=sequence,
+        ),
+        response,
+    )
+
+
+# ==========================================
+# 3. Retrieve Individual Chat Message
+# ==========================================
+
+@router.get(
+    "/{session_id}/chat/messages/{message_id}",
+    response_model=ChatMessageResponse,
+    summary="Retrieve individual chat message",
+)
+@limiter.limit("60/minute")
+async def get_chat_message(
+    request: Request,
+    response: Response,
+    session_id: UUID,
+    message_id: UUID,
+    current_user: AuthenticatedUser,
+):
+
+    return await chat_response(
+        chat_history_service.get_message(
+            session_id=session_id,
+            user_id=current_user.id,
+            message_id=message_id,
+        ),
+        response,
+    )
+
+
+# ==========================================
+# 4. Synchronize Missed Chat Messages
+# ==========================================
+
+@router.post(
+    "/{session_id}/chat/sync",
+    response_model=ChatSyncResponse,
+    summary="Synchronize missed chat messages",
+)
+@limiter.limit("30/minute")
+async def synchronize_chat_messages(
+    request: Request,
+    response: Response,
+    session_id: UUID,
+    payload: ChatSyncRequest,
+    current_user: AuthenticatedUser,
+):
+
+    return await chat_response(
+        chat_history_service.synchronize_messages(
+            session_id=session_id,
+            user_id=current_user.id,
+            payload=payload,
+        ),
+        response,
+    )
+
+
+# ==========================================
+# 5. Retrieve Chat Status and Permissions
+# ==========================================
+
+@router.get(
+    "/{session_id}/chat/status",
+    response_model=ChatStatusResponse,
+    summary="Retrieve chat status and permissions",
+)
+@limiter.limit("60/minute")
+async def get_chat_status(
+    request: Request,
+    response: Response,
+    session_id: UUID,
+    current_user: AuthenticatedUser,
+):
+
+    return await chat_response(
+        chat_history_service.get_status(
+            session_id=session_id,
+            user_id=current_user.id,
+        ),
+        response,
+    )
+
+
+# ==========================================
+# 6. Retrieve Chat Statistics
+# ==========================================
+
+@router.get(
+    "/{session_id}/chat/statistics",
+    response_model=ChatStatisticsResponse,
+    summary="Retrieve session chat statistics",
+)
+@limiter.limit("30/minute")
+async def get_chat_statistics(
+    request: Request,
+    response: Response,
+    session_id: UUID,
+    current_user: AuthenticatedUser,
+):
+
+    return await chat_response(
+        chat_history_service.get_statistics(
+            session_id=session_id,
+            user_id=current_user.id,
+        ),
+        response,
+    )
+
+
+# ==========================================
+# 7. Retrieve Supported Code Languages
+# ==========================================
+
+@router.get(
+    "/{session_id}/chat/languages",
+    summary="Retrieve supported chat code languages",
+)
+@limiter.limit("30/minute")
+async def get_chat_languages(
+    request: Request,
+    response: Response,
+    session_id: UUID,
+    current_user: AuthenticatedUser,
+):
+
+    # Validate session access before returning
+    # session-specific code snippet availability.
+
+    status = await chat_response(
+        chat_history_service.get_status(
+            session_id=session_id,
+            user_id=current_user.id,
+        ),
+        response,
+    )
+
+    return {
+        "session_id": str(session_id),
+        "enabled": status.enabled,
+        "can_send_code": status.can_send_code,
+        "languages": (
+            code_snippet_service.get_supported_languages()
+        ),
+        "limits": (
+            code_snippet_service.get_limits()
+        ),
+        "server_time": status.server_time,
+    }
+
+========== D:\mentor-student-platform\backend\app\chat\constants.py ==========
+
+
+from enum import Enum
+
+
+# ==========================================
+# Chat Protocol Configuration
+# ==========================================
+
+CHAT_PROTOCOL_VERSION = "1.0"
+
+CHAT_ENABLED = True
+
+CHAT_MAX_PARTICIPANTS = 2
+
+
+# ==========================================
+# Text Message Configuration
+# ==========================================
+
+CHAT_MIN_MESSAGE_LENGTH = 1
+
+CHAT_MAX_MESSAGE_LENGTH = 5000
+
+CHAT_MAX_MESSAGE_SIZE_BYTES = 20 * 1024
+
+CHAT_ALLOW_EMPTY_MESSAGES = False
+
+
+# ==========================================
+# Code Snippet Configuration
+# ==========================================
+
+CHAT_CODE_SNIPPETS_ENABLED = True
+
+CHAT_MAX_CODE_LENGTH = 20000
+
+CHAT_MAX_CODE_SIZE_BYTES = 80 * 1024
+
+CHAT_MAX_CODE_LINES = 1000
+
+CHAT_SUPPORTED_LANGUAGES = frozenset({
+    "python",
+    "javascript",
+})
+
+CHAT_DEFAULT_CODE_LANGUAGE = "python"
+
+
+# ==========================================
+# Message Rate Limiting
+# ==========================================
+
+CHAT_MAX_MESSAGES_PER_SECOND = 5
+
+CHAT_MAX_MESSAGES_PER_MINUTE = 60
+
+CHAT_RATE_LIMIT_WINDOW_SECONDS = 60
+
+
+# ==========================================
+# Message Delivery Configuration
+# ==========================================
+
+CHAT_DELIVERY_TIMEOUT_SECONDS = 5
+
+CHAT_PERSISTENCE_TIMEOUT_SECONDS = 10
+
+CHAT_MAX_DELIVERY_RETRIES = 3
+
+CHAT_DELIVERY_RETRY_INTERVAL_SECONDS = 2
+
+CHAT_PERSIST_BEFORE_BROADCAST = True
+
+CHAT_ALLOW_OFFLINE_RECIPIENT = True
+
+CHAT_DUPLICATE_PREVENTION_ENABLED = True
+
+
+# ==========================================
+# Typing Indicator Configuration
+# ==========================================
+
+CHAT_TYPING_INDICATORS_ENABLED = True
+
+CHAT_TYPING_TIMEOUT_SECONDS = 5
+
+CHAT_TYPING_REFRESH_SECONDS = 2
+
+CHAT_TYPING_DEBOUNCE_MS = 300
+
+CHAT_MAX_TYPING_EVENTS_PER_SECOND = 5
+
+CHAT_TYPING_CLEANUP_INTERVAL_SECONDS = 1
+
+
+# ==========================================
+# Message History Configuration
+# ==========================================
+
+CHAT_HISTORY_ENABLED = True
+
+CHAT_DEFAULT_PAGE_SIZE = 50
+
+CHAT_MIN_PAGE_SIZE = 1
+
+CHAT_MAX_PAGE_SIZE = 100
+
+CHAT_MAX_SYNC_MESSAGES = 100
+
+CHAT_HISTORY_TIMEOUT_SECONDS = 10
+
+CHAT_HISTORY_AFTER_SESSION_ENABLED = True
+
+
+# ==========================================
+# System Message Configuration
+# ==========================================
+
+CHAT_SYSTEM_MESSAGES_ENABLED = True
+
+CHAT_MAX_SYSTEM_MESSAGE_LENGTH = 1000
+
+CHAT_SYSTEM_SENDER_NAME = "System"
+
+
+# ==========================================
+# Message Retention Configuration
+# ==========================================
+
+CHAT_PERSIST_MESSAGES = True
+
+CHAT_AUTO_DELETE_ENABLED = False
+
+CHAT_MESSAGE_EDITING_ENABLED = False
+
+CHAT_MESSAGE_DELETION_ENABLED = False
+
+CHAT_ATTACHMENTS_ENABLED = False
+
+CHAT_REACTIONS_ENABLED = False
+
+CHAT_READ_RECEIPTS_ENABLED = False
+
+
+# ==========================================
+# Chat Participant Colors
+# ==========================================
+
+CHAT_MENTOR_COLOR = "#8B5CF6"
+
+CHAT_STUDENT_COLOR = "#14B8A6"
+
+CHAT_SYSTEM_COLOR = "#6B7280"
+
+
+# ==========================================
+# Chat Message Types
+# ==========================================
+
+class ChatMessageType(str, Enum):
+
+    TEXT = "text"
+
+    CODE = "code"
+
+    SYSTEM = "system"
+
+
+# ==========================================
+# Chat Message Sources
+# ==========================================
+
+class ChatMessageSource(str, Enum):
+
+    CLIENT = "client"
+
+    SERVER = "server"
+
+
+# ==========================================
+# Chat Programming Languages
+# ==========================================
+
+class ChatProgrammingLanguage(str, Enum):
+
+    PYTHON = "python"
+
+    JAVASCRIPT = "javascript"
+
+
+# ==========================================
+# Chat Message Delivery Status
+# ==========================================
+
+class ChatDeliveryStatus(str, Enum):
+
+    PENDING = "pending"
+
+    PERSISTED = "persisted"
+
+    QUEUED = "queued"
+
+    FAILED = "failed"
+
+
+# ==========================================
+# Chat Typing Status
+# ==========================================
+
+class ChatTypingStatus(str, Enum):
+
+    STARTED = "started"
+
+    STOPPED = "stopped"
+
+
+# ==========================================
+# Chat System Event Types
+# ==========================================
+
+class ChatSystemEventType(str, Enum):
+
+    SESSION_STARTED = "session_started"
+
+    SESSION_COMPLETED = "session_completed"
+
+    SESSION_CANCELLED = "session_cancelled"
+
+    SESSION_EXPIRED = "session_expired"
+
+    PARTICIPANT_JOINED = "participant_joined"
+
+    PARTICIPANT_LEFT = "participant_left"
+
+    SESSION_TIME_WARNING = "session_time_warning"
+
+
+# ==========================================
+# Chat Error Codes
+# ==========================================
+
+class ChatErrorCode(str, Enum):
+
+    CHAT_DISABLED = "chat_disabled"
+
+    MESSAGE_NOT_FOUND = "message_not_found"
+
+    INVALID_MESSAGE = "invalid_message"
+
+    INVALID_MESSAGE_TYPE = "invalid_message_type"
+
+    EMPTY_MESSAGE = "empty_message"
+
+    MESSAGE_TOO_LARGE = "message_too_large"
+
+    INVALID_CODE_SNIPPET = "invalid_code_snippet"
+
+    CODE_SNIPPET_TOO_LARGE = "code_snippet_too_large"
+
+    UNSUPPORTED_LANGUAGE = "unsupported_language"
+
+    DUPLICATE_MESSAGE_CONFLICT = "duplicate_message_conflict"
+
+    SESSION_NOT_FOUND = "session_not_found"
+
+    SESSION_NOT_ACTIVE = "session_not_active"
+
+    SESSION_ENDED = "session_ended"
+
+    PERMISSION_DENIED = "permission_denied"
+
+    RATE_LIMIT_EXCEEDED = "rate_limit_exceeded"
+
+    INVALID_TYPING_EVENT = "invalid_typing_event"
+
+    INVALID_PAGINATION = "invalid_pagination"
+
+    INVALID_SYSTEM_EVENT = "invalid_system_event"
+
+    PERSISTENCE_FAILED = "persistence_failed"
+
+    PERSISTENCE_TIMEOUT = "persistence_timeout"
+
+    DELIVERY_FAILED = "delivery_failed"
+
+    DELIVERY_TIMEOUT = "delivery_timeout"
+
+    HISTORY_FAILED = "history_failed"
+
+    HISTORY_TIMEOUT = "history_timeout"
+
+    SERVICE_UNAVAILABLE = "service_unavailable"
+
+    INTERNAL_ERROR = "internal_error"
+
+
+# ==========================================
+# Allowed Client Message Types
+# ==========================================
+
+CHAT_CLIENT_MESSAGE_TYPES = frozenset({
+    ChatMessageType.TEXT,
+    ChatMessageType.CODE,
+})
+
+
+# ==========================================
+# Allowed Server Message Types
+# ==========================================
+
+CHAT_SERVER_MESSAGE_TYPES = frozenset({
+    ChatMessageType.SYSTEM,
+})
+
+
+# ==========================================
+# Supported Message Types
+# ==========================================
+
+CHAT_SUPPORTED_MESSAGE_TYPES = frozenset(
+    CHAT_CLIENT_MESSAGE_TYPES
+    | CHAT_SERVER_MESSAGE_TYPES
+)
+
+========== D:\mentor-student-platform\backend\app\chat\delivery.py ==========
+
+
+import asyncio
+import logging
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from uuid import UUID
+
+from app.models.session import SessionStatus
+
+from app.websocket.connection import WebSocketConnection
+from app.websocket.manager import websocket_manager
+from app.websocket.events import websocket_event_service
+
+from app.websocket.permissions import (
+    WebSocketPermissionError,
+    websocket_permission_service,
+)
+
+from app.websocket.constants import (
+    WebSocketEventType,
+)
+
+from app.chat.constants import (
+    ChatDeliveryStatus,
+    ChatErrorCode,
+    ChatMessageSource,
+    ChatMessageType,
+    CHAT_ENABLED,
+    CHAT_DELIVERY_TIMEOUT_SECONDS,
+)
+
+from app.chat.schemas import (
+    ChatMessageSendRequest,
+    ChatMessageResponse,
+    ChatMessageAcknowledgement,
+)
+
+from app.chat.service import (
+    ChatServiceError,
+    ChatPersistenceResult,
+    chat_service,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# Chat Delivery Result
+# ==========================================
+
+@dataclass(frozen=True, slots=True)
+class ChatDeliveryResult:
+
+    message: ChatMessageResponse
+
+    duplicate: bool = False
+
+    recipient_online: bool = False
+
+    recipient_queued: bool = False
+
+    sender_queued: bool = False
+
+    delivery_failed: bool = False
+
+    @property
+    def persisted(self) -> bool:
+
+        return True
+
+    @property
+    def delivery_status(self) -> ChatDeliveryStatus:
+
+        if self.recipient_queued:
+
+            return ChatDeliveryStatus.QUEUED
+
+        return ChatDeliveryStatus.PERSISTED
+
+
+# ==========================================
+# System Message Delivery Result
+# ==========================================
+
+@dataclass(frozen=True, slots=True)
+class SystemMessageDeliveryResult:
+
+    message: ChatMessageResponse
+
+    duplicate: bool = False
+
+    queued_count: int = 0
+
+    delivery_failed: bool = False
+
+
+# ==========================================
+# Chat Delivery Service
+# ==========================================
+
+class ChatDeliveryService:
+
+    # ======================================
+    # Current UTC Time
+    # ======================================
+
+    @staticmethod
+    def get_current_time() -> datetime:
+
+        return datetime.now(timezone.utc)
+
+    # ======================================
+    # Check Chat Availability
+    # ======================================
+
+    @staticmethod
+    def ensure_chat_enabled() -> None:
+
+        if not CHAT_ENABLED:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.CHAT_DISABLED,
+
+                message="Chat is currently disabled.",
+            )
+
+    # ======================================
+    # Validate Current Sender Connection
+    # ======================================
+
+    async def validate_sender_connection(
+        self,
+        connection: WebSocketConnection,
+    ) -> None:
+
+        self.ensure_chat_enabled()
+
+        if not connection.is_connected:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message="The connection is no longer active.",
+
+                recoverable=False,
+            )
+
+        if connection.is_token_expired:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message="Your authentication token has expired.",
+
+                recoverable=False,
+            )
+
+        is_current = (
+            await websocket_manager.is_current_connection(
+                connection
+            )
+        )
+
+        if not is_current:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message="The connection has been replaced.",
+
+                recoverable=False,
+            )
+
+        try:
+
+            await websocket_permission_service.validate_connection(
+                connection
+            )
+
+        except WebSocketPermissionError as exc:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message="Chat connection access is not permitted.",
+
+                recoverable=exc.recoverable,
+            ) from exc
+
+    # ======================================
+    # Check Recipient Delivery Permissions
+    # ======================================
+
+    async def can_receive_message(
+        self,
+        *,
+        connection: WebSocketConnection,
+        session_id: UUID,
+    ) -> bool:
+
+        if connection.session_id != session_id:
+
+            return False
+
+        if not connection.is_connected:
+
+            return False
+
+        if connection.is_token_expired:
+
+            return False
+
+        if not await websocket_manager.is_current_connection(
+            connection
+        ):
+
+            return False
+
+        try:
+
+            access = (
+                await websocket_permission_service
+                .refresh_session_access(connection)
+            )
+
+        except WebSocketPermissionError:
+
+            return False
+
+        if access.session_id != session_id:
+
+            return False
+
+        if not access.permissions.can_join:
+
+            return False
+
+        if not access.permissions.can_chat:
+
+            return False
+
+        if access.status != SessionStatus.IN_PROGRESS:
+
+            return False
+
+        now = self.get_current_time()
+
+        if not (
+            access.scheduled_start
+            <= now
+            < access.scheduled_end
+        ):
+
+            return False
+
+        if connection.is_token_expired:
+
+            return False
+
+        return await websocket_manager.is_current_connection(
+            connection
+        )
+
+    # ======================================
+    # Build WebSocket Message Payload
+    # ======================================
+
+    @staticmethod
+    def build_message_payload(
+        message: ChatMessageResponse,
+    ) -> dict:
+
+        return message.model_dump(
+            mode="json"
+        )
+
+    # ======================================
+    # Build Persistence Acknowledgement
+    # ======================================
+
+    @staticmethod
+    def build_acknowledgement(
+        result: ChatDeliveryResult,
+    ) -> ChatMessageAcknowledgement:
+
+        message = result.message
+
+        if message.client_message_id is None:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INVALID_MESSAGE,
+
+                message="Client message identifier is missing.",
+            )
+
+        return ChatMessageAcknowledgement(
+
+            message_id=message.id,
+
+            client_message_id=message.client_message_id,
+
+            session_id=message.session_id,
+
+            sequence=message.sequence,
+
+            persisted=True,
+
+            duplicate=result.duplicate,
+
+            recipient_queued=result.recipient_queued,
+
+            delivery_status=result.delivery_status,
+
+            created_at=message.created_at,
+        )
+
+    # ======================================
+    # Queue Persisted Message
+    # ======================================
+
+    async def queue_message(
+        self,
+        *,
+        connection: WebSocketConnection,
+        message: ChatMessageResponse,
+        request_id: UUID | None = None,
+    ) -> bool:
+
+        if connection.session_id != message.session_id:
+
+            return False
+
+        if not connection.is_connected:
+
+            return False
+
+        if connection.is_token_expired:
+
+            return False
+
+        if not await websocket_manager.is_current_connection(
+            connection
+        ):
+
+            return False
+
+        event_type = (
+
+            WebSocketEventType.CHAT_SYSTEM_MESSAGE
+
+            if message.message_type == ChatMessageType.SYSTEM
+
+            else WebSocketEventType.CHAT_MESSAGE_RECEIVED
+        )
+
+        return await websocket_event_service.send_event(
+
+            connection=connection,
+
+            event_type=event_type,
+
+            payload=self.build_message_payload(
+                message
+            ),
+
+            request_id=request_id,
+
+            sender_id=message.sender_id,
+        )
+
+    # ======================================
+    # Deliver Message to Sender
+    # ======================================
+
+    async def deliver_to_sender(
+        self,
+        *,
+        connection: WebSocketConnection,
+        message: ChatMessageResponse,
+        request_id: UUID | None = None,
+    ) -> bool:
+
+        if message.sender_id != connection.user_id:
+
+            return False
+
+        if message.session_id != connection.session_id:
+
+            return False
+
+        try:
+
+            async with asyncio.timeout(
+                CHAT_DELIVERY_TIMEOUT_SECONDS
+            ):
+
+                if not await self.can_receive_message(
+
+                    connection=connection,
+
+                    session_id=message.session_id,
+                ):
+
+                    return False
+
+                return await self.queue_message(
+
+                    connection=connection,
+
+                    message=message,
+
+                    request_id=request_id,
+                )
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except TimeoutError:
+
+            logger.warning(
+                "Chat sender delivery timed out."
+            )
+
+            return False
+
+        except Exception as exc:
+
+            logger.warning(
+
+                "Chat sender delivery failed: %s",
+
+                type(exc).__name__,
+            )
+
+            return False
+
+    # ======================================
+    # Deliver Message to Recipient
+    # ======================================
+
+    async def deliver_to_recipient(
+        self,
+        *,
+        message: ChatMessageResponse,
+    ) -> tuple[bool, bool, bool]:
+
+        recipient_online = False
+
+        recipient_queued = False
+
+        delivery_failed = False
+
+        try:
+
+            async with asyncio.timeout(
+                CHAT_DELIVERY_TIMEOUT_SECONDS
+            ):
+
+                connections = (
+                    await websocket_manager.get_room_connections(
+                        message.session_id
+                    )
+                )
+
+                for participant in connections:
+
+                    if participant.user_id == message.sender_id:
+
+                        continue
+
+                    recipient_online = True
+
+                    if not await self.can_receive_message(
+
+                        connection=participant,
+
+                        session_id=message.session_id,
+                    ):
+
+                        continue
+
+                    recipient_queued = (
+                        await self.queue_message(
+
+                            connection=participant,
+
+                            message=message,
+                        )
+                    )
+
+                    if recipient_queued:
+
+                        break
+
+                    delivery_failed = True
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except TimeoutError:
+
+            delivery_failed = True
+
+            logger.warning(
+                "Chat recipient delivery timed out."
+            )
+
+        except Exception as exc:
+
+            delivery_failed = True
+
+            logger.warning(
+
+                "Chat recipient delivery failed: %s",
+
+                type(exc).__name__,
+            )
+
+        return (
+
+            recipient_online,
+
+            recipient_queued,
+
+            delivery_failed,
+        )
+
+    # ======================================
+    # Deliver Persisted Client Message
+    # ======================================
+
+    async def deliver_client_message(
+        self,
+        *,
+        connection: WebSocketConnection,
+        persistence: ChatPersistenceResult,
+        request_id: UUID | None = None,
+    ) -> ChatDeliveryResult:
+
+        message = persistence.message
+
+        if message.source != ChatMessageSource.CLIENT:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INVALID_MESSAGE_TYPE,
+
+                message="Invalid client message source.",
+            )
+
+        if message.message_type not in (
+
+            ChatMessageType.TEXT,
+
+            ChatMessageType.CODE,
+        ):
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INVALID_MESSAGE_TYPE,
+
+                message="Invalid client message type.",
+            )
+
+        if (
+
+            message.session_id != connection.session_id
+
+            or message.sender_id != connection.user_id
+        ):
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message="Message ownership validation failed.",
+
+                recoverable=False,
+            )
+
+        # The database transaction has already committed.
+        # Delivery failure must not remove the saved message.
+
+        recipient_result, sender_queued = (
+            await asyncio.gather(
+
+                self.deliver_to_recipient(
+                    message=message
+                ),
+
+                self.deliver_to_sender(
+
+                    connection=connection,
+
+                    message=message,
+
+                    request_id=request_id,
+                ),
+            )
+        )
+
+        (
+            recipient_online,
+            recipient_queued,
+            delivery_failed,
+        ) = recipient_result
+
+        return ChatDeliveryResult(
+
+            message=message,
+
+            duplicate=persistence.duplicate,
+
+            recipient_online=recipient_online,
+
+            recipient_queued=recipient_queued,
+
+            sender_queued=sender_queued,
+
+            delivery_failed=delivery_failed,
+        )
+
+    # ======================================
+    # Persist and Deliver Client Message
+    # ======================================
+
+    async def send_message(
+        self,
+        *,
+        connection: WebSocketConnection,
+        payload: ChatMessageSendRequest,
+        request_id: UUID | None = None,
+    ) -> ChatDeliveryResult:
+
+        await self.validate_sender_connection(
+            connection
+        )
+
+        # Persist before broadcasting.
+        # Sender identity is taken from the authenticated
+        # connection, not from the incoming payload.
+
+        persistence = await chat_service.send_message(
+
+            session_id=connection.session_id,
+
+            user_id=connection.user_id,
+
+            payload=payload,
+        )
+
+        return await self.deliver_client_message(
+
+            connection=connection,
+
+            persistence=persistence,
+
+            request_id=request_id,
+        )
+
+    # ======================================
+    # Send Generic WebSocket Acknowledgement
+    # ======================================
+
+    async def send_acknowledgement(
+        self,
+        *,
+        connection: WebSocketConnection,
+        result: ChatDeliveryResult,
+        request_id: UUID | None = None,
+    ) -> bool:
+
+        if request_id is None:
+
+            return False
+
+        if (
+
+            result.message.session_id != connection.session_id
+
+            or result.message.sender_id != connection.user_id
+        ):
+
+            return False
+
+        acknowledgement = (
+            self.build_acknowledgement(result)
+        )
+
+        if acknowledgement.duplicate:
+
+            status_message = (
+                "Message was already saved."
+            )
+
+        elif acknowledgement.recipient_queued:
+
+            status_message = (
+                "Message saved and queued for recipient."
+            )
+
+        else:
+
+            status_message = (
+                "Message saved successfully."
+            )
+
+        try:
+
+            async with asyncio.timeout(
+                CHAT_DELIVERY_TIMEOUT_SECONDS
+            ):
+
+                await self.validate_sender_connection(
+                    connection
+                )
+
+                return await websocket_event_service.send_acknowledgement(
+
+                    connection=connection,
+
+                    request_id=request_id,
+
+                    success=True,
+
+                    message=status_message,
+                )
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except TimeoutError:
+
+            logger.warning(
+                "Chat acknowledgement timed out."
+            )
+
+            return False
+
+        except Exception as exc:
+
+            logger.warning(
+
+                "Chat acknowledgement failed: %s",
+
+                type(exc).__name__,
+            )
+
+            return False
+
+    # ======================================
+    # Deliver Internal System Message
+    # ======================================
+
+    async def deliver_system_message(
+        self,
+        *,
+        persistence: ChatPersistenceResult,
+    ) -> SystemMessageDeliveryResult:
+
+        message = persistence.message
+
+        if (
+
+            message.source != ChatMessageSource.SERVER
+
+            or message.message_type != ChatMessageType.SYSTEM
+
+            or message.sender_id is not None
+        ):
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INVALID_SYSTEM_EVENT,
+
+                message="Invalid persisted system message.",
+            )
+
+        queued_count = 0
+
+        delivery_failed = False
+
+        try:
+
+            async with asyncio.timeout(
+                CHAT_DELIVERY_TIMEOUT_SECONDS
+            ):
+
+                connections = (
+                    await websocket_manager.get_room_connections(
+                        message.session_id
+                    )
+                )
+
+                for participant in connections:
+
+                    if not await self.can_receive_message(
+
+                        connection=participant,
+
+                        session_id=message.session_id,
+                    ):
+
+                        continue
+
+                    queued = await self.queue_message(
+
+                        connection=participant,
+
+                        message=message,
+                    )
+
+                    if queued:
+
+                        queued_count += 1
+
+                    else:
+
+                        delivery_failed = True
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except TimeoutError:
+
+            delivery_failed = True
+
+            logger.warning(
+                "System chat delivery timed out."
+            )
+
+        except Exception as exc:
+
+            delivery_failed = True
+
+            logger.warning(
+
+                "System chat delivery failed: %s",
+
+                type(exc).__name__,
+            )
+
+        return SystemMessageDeliveryResult(
+
+            message=message,
+
+            duplicate=persistence.duplicate,
+
+            queued_count=queued_count,
+
+            delivery_failed=delivery_failed,
+        )
+
+
+# ==========================================
+# Chat Delivery Service Singleton
+# ==========================================
+
+chat_delivery_service = ChatDeliveryService()
+
+========== D:\mentor-student-platform\backend\app\chat\handlers.py ==========
+
+import asyncio
+import logging
+
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ValidationError
+
+from app.chat.constants import (
+    CHAT_ENABLED,
+    ChatErrorCode,
+)
+
+from app.chat.schemas import (
+    ChatMessageSendRequest,
+    ChatErrorResponse,
+    ChatTypingRequest,
+    ChatTypingResponse,
+)
+
+from app.chat.service import ChatServiceError
+
+from app.chat.delivery import chat_delivery_service
+from app.chat.typing import chat_typing_service
+
+from app.websocket.connection import WebSocketConnection
+
+from app.websocket.constants import (
+    CHAT_CLIENT_EVENTS,
+    WebSocketEventType,
+    WebSocketCapability,
+)
+
+from app.websocket.manager import websocket_manager
+
+from app.websocket.events import websocket_event_service
+
+from app.websocket.permissions import (
+    WebSocketPermissionError,
+    websocket_permission_service,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# Central Chat Event Handler
+# ==========================================
+
+class ChatEventHandler:
+
+    # ======================================
+    # Validate Chat Availability
+    # ======================================
+
+    @staticmethod
+    def ensure_enabled() -> None:
+
+        if not CHAT_ENABLED:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.CHAT_DISABLED,
+                message="Chat is currently disabled.",
+            )
+
+    # ======================================
+    # Normalize Event Payload
+    # ======================================
+
+    @staticmethod
+    def normalize_payload(
+        payload: BaseModel | dict[str, Any] | None,
+    ) -> dict[str, Any]:
+
+        if payload is None:
+
+            return {}
+
+        if isinstance(payload, BaseModel):
+
+            return payload.model_dump(
+                mode="python"
+            )
+
+        if isinstance(payload, dict):
+
+            return payload.copy()
+
+        raise ChatServiceError(
+            code=ChatErrorCode.INVALID_MESSAGE,
+            message="Invalid chat event payload.",
+        )
+
+    # ======================================
+    # Validate Current Connection
+    # ======================================
+
+    async def validate_connection(
+        self,
+        connection: WebSocketConnection,
+    ) -> None:
+
+        self.ensure_enabled()
+
+        if (
+            not connection.is_connected
+            or connection.is_token_expired
+        ):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.PERMISSION_DENIED,
+                message="Chat connection is not authorized.",
+                recoverable=False,
+            )
+
+        is_current = (
+            await websocket_manager.is_current_connection(
+                connection
+            )
+        )
+
+        if not is_current:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.PERMISSION_DENIED,
+                message="Chat connection is no longer active.",
+                recoverable=False,
+            )
+
+    # ======================================
+    # Validate Chat Permissions
+    # ======================================
+
+    async def validate_access(
+        self,
+        connection: WebSocketConnection,
+    ) -> None:
+
+        await self.validate_connection(
+            connection
+        )
+
+        await websocket_permission_service.authorize_capability(
+            connection=connection,
+            capability=WebSocketCapability.CHAT,
+            refresh=True,
+        )
+
+        await self.validate_connection(
+            connection
+        )
+
+    # ======================================
+    # Send Chat Event
+    # ======================================
+
+    async def send_event(
+        self,
+        *,
+        connection: WebSocketConnection,
+        event_type: WebSocketEventType,
+        payload: BaseModel | dict[str, Any],
+        request_id: UUID | None = None,
+        sender_id: UUID | None = None,
+    ) -> bool:
+
+        if (
+            not connection.is_connected
+            or connection.is_token_expired
+        ):
+
+            return False
+
+        if not await websocket_manager.is_current_connection(
+            connection
+        ):
+
+            return False
+
+        if isinstance(payload, BaseModel):
+
+            event_payload = payload.model_dump(
+                mode="json"
+            )
+
+        else:
+
+            event_payload = payload
+
+        return await websocket_event_service.send_event(
+            connection=connection,
+            event_type=event_type,
+            payload=event_payload,
+            request_id=request_id,
+            sender_id=sender_id,
+        )
+
+    # ======================================
+    # Send Structured Chat Error
+    # ======================================
+
+    async def send_error(
+        self,
+        *,
+        connection: WebSocketConnection,
+        code: ChatErrorCode,
+        message: str,
+        request_id: UUID | None = None,
+        client_message_id: UUID | None = None,
+        recoverable: bool = True,
+        retry_after_seconds: int | None = None,
+    ) -> bool:
+
+        try:
+
+            payload = ChatErrorResponse(
+                code=code,
+                message=message,
+                session_id=connection.session_id,
+                client_message_id=client_message_id,
+                recoverable=recoverable,
+                retry_after_seconds=retry_after_seconds,
+            )
+
+            return await self.send_event(
+                connection=connection,
+                event_type=WebSocketEventType.CHAT_ERROR,
+                payload=payload,
+                request_id=request_id,
+            )
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except Exception as exc:
+
+            logger.warning(
+                "Unable to send chat error: %s",
+                type(exc).__name__,
+            )
+
+            return False
+
+    # ======================================
+    # Extract Client Message ID
+    # ======================================
+
+    @staticmethod
+    def get_client_message_id(
+        payload: dict[str, Any],
+    ) -> UUID | None:
+
+        value = payload.get(
+            "client_message_id"
+        )
+
+        if value is None:
+
+            return None
+
+        try:
+
+            return UUID(str(value))
+
+        except (
+            ValueError,
+            TypeError,
+            AttributeError,
+        ):
+
+            return None
+
+    # ======================================
+    # Handle Persistent Chat Message
+    # ======================================
+
+    async def handle_message_send(
+        self,
+        *,
+        connection: WebSocketConnection,
+        payload: dict[str, Any],
+        request_id: UUID | None = None,
+    ) -> None:
+
+        request = ChatMessageSendRequest.model_validate(
+            payload
+        )
+
+        await self.validate_access(
+            connection
+        )
+
+        result = await chat_delivery_service.send_message(
+            connection=connection,
+            payload=request,
+            request_id=request_id,
+        )
+
+        acknowledgement = (
+            chat_delivery_service.build_acknowledgement(
+                result
+            )
+        )
+
+        queued = await self.send_event(
+            connection=connection,
+            event_type=WebSocketEventType.CHAT_MESSAGE_ACK,
+            payload=acknowledgement,
+            request_id=request_id,
+        )
+
+        if not queued:
+
+            logger.warning(
+                "Chat message persisted but acknowledgement "
+                "could not be queued."
+            )
+
+        await self.clear_typing_after_message(connection)
+
+    # ======================================
+    # Broadcast Typing Changes
+    # ======================================
+
+    async def broadcast_typing_change(
+        self, state: ChatTypingResponse,
+    ) -> None:
+        event_type = (
+            WebSocketEventType.CHAT_TYPING_START
+            if state.is_typing else WebSocketEventType.CHAT_TYPING_STOP
+        )
+        for participant in await websocket_manager.get_room_connections(
+            state.session_id
+        ):
+            if participant.user_id == state.user_id:
+                continue
+            try:
+                if not await chat_delivery_service.can_receive_message(
+                    connection=participant, session_id=state.session_id
+                ):
+                    continue
+                # Avoid broadcasting a change superseded by a newer state.
+                current = await chat_typing_service.get_participant_state(
+                    session_id=state.session_id, user_id=state.user_id
+                )
+                if state.is_typing and current != state:
+                    continue
+                if not state.is_typing and current is not None:
+                    continue
+                await self.send_event(
+                    connection=participant,
+                    event_type=event_type,
+                    payload=state,
+                    sender_id=state.user_id,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Typing delivery failed: %s", type(exc).__name__)
+
+    async def send_typing_state(
+        self, *, connection: WebSocketConnection,
+        request_id: UUID | None = None,
+    ) -> bool:
+        await self.validate_access(connection)
+        state = await chat_typing_service.get_session_state(
+            session_id=connection.session_id,
+            exclude_user_id=connection.user_id,
+        )
+        return await self.send_event(
+            connection=connection,
+            event_type=WebSocketEventType.CHAT_TYPING_STATE,
+            payload=state,
+            request_id=request_id,
+        )
+
+    async def clear_typing_after_message(
+        self, connection: WebSocketConnection,
+    ) -> None:
+        try:
+            state = await chat_typing_service.clear_after_message(
+                session_id=connection.session_id,
+                user_id=connection.user_id,
+                connection_id=connection.connection_id,
+            )
+            if state is not None:
+                await self.broadcast_typing_change(state)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Typing cleanup failed: %s", type(exc).__name__)
+
+    async def handle_typing_event(
+        self,
+        *,
+        connection: WebSocketConnection,
+        event_type: WebSocketEventType,
+        payload: dict[str, Any],
+        request_id: UUID | None = None,
+    ) -> None:
+        expected = event_type == WebSocketEventType.CHAT_TYPING_START
+        try:
+            request = ChatTypingRequest.model_validate(
+                payload if payload else {"is_typing": expected}
+            )
+        except ValidationError as exc:
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_TYPING_EVENT,
+                message="Invalid typing payload.",
+            ) from exc
+        if request.is_typing != expected:
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_TYPING_EVENT,
+                message="Typing payload does not match event type.",
+            )
+        await self.validate_access(connection)
+        state = await chat_typing_service.update_typing(
+            session_id=connection.session_id,
+            user_id=connection.user_id,
+            connection_id=connection.connection_id,
+            full_name=connection.full_name,
+            role=connection.role.value,
+            is_typing=request.is_typing,
+        )
+        if not await websocket_manager.is_current_connection(connection):
+            await chat_typing_service.remove_participant(
+                session_id=connection.session_id,
+                user_id=connection.user_id,
+                connection_id=connection.connection_id,
+            )
+            return
+        if state is not None:
+            await self.broadcast_typing_change(state)
+
+    # ======================================
+    # Central Chat Event Dispatcher
+    # ======================================
+
+    async def handle_event(
+        self,
+        *,
+        connection: WebSocketConnection,
+        event_type: WebSocketEventType,
+        payload: BaseModel | dict[str, Any] | None,
+        request_id: UUID | None = None,
+    ) -> None:
+
+        client_message_id = None
+
+        try:
+
+            self.ensure_enabled()
+
+            if event_type not in CHAT_CLIENT_EVENTS:
+
+                raise ChatServiceError(
+                    code=ChatErrorCode.INVALID_MESSAGE_TYPE,
+                    message="Unsupported client chat event.",
+                )
+
+            normalized_payload = (
+                self.normalize_payload(payload)
+            )
+
+            client_message_id = (
+                self.get_client_message_id(
+                    normalized_payload
+                )
+            )
+
+            # Persistent Chat Message
+
+            if event_type == (
+                WebSocketEventType.CHAT_MESSAGE_SEND
+            ):
+
+                await self.handle_message_send(
+                    connection=connection,
+                    payload=normalized_payload,
+                    request_id=request_id,
+                )
+
+                return
+
+            # Typing Events
+
+            if event_type in (
+                WebSocketEventType.CHAT_TYPING_START,
+                WebSocketEventType.CHAT_TYPING_STOP,
+            ):
+
+                await self.handle_typing_event(
+                    connection=connection,
+                    event_type=event_type,
+                    payload=normalized_payload,
+                    request_id=request_id,
+                )
+
+                return
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_MESSAGE_TYPE,
+                message="Unsupported chat event.",
+            )
+
+        # ==================================
+        # Chat Service Errors
+        # ==================================
+
+        except ChatServiceError as exc:
+
+            await self.send_error(
+                connection=connection,
+                code=exc.code,
+                message=exc.message,
+                request_id=request_id,
+                client_message_id=client_message_id,
+                recoverable=exc.recoverable,
+                retry_after_seconds=exc.retry_after_seconds,
+            )
+
+        # ==================================
+        # WebSocket Permission Errors
+        # ==================================
+
+        except WebSocketPermissionError as exc:
+
+            # Preserve the existing WebSocket
+            # permission and close-code handling.
+
+            raise
+
+        # ==================================
+        # Payload Validation Errors
+        # ==================================
+
+        except ValidationError:
+
+            await self.send_error(
+                connection=connection,
+                code=ChatErrorCode.INVALID_MESSAGE,
+                message="Invalid chat message payload.",
+                request_id=request_id,
+                client_message_id=client_message_id,
+            )
+
+        # ==================================
+        # Task Cancellation
+        # ==================================
+
+        except asyncio.CancelledError:
+
+            raise
+
+        # ==================================
+        # Unexpected Errors
+        # ==================================
+
+        except Exception as exc:
+
+            logger.error(
+                "Unexpected chat event error: %s",
+                type(exc).__name__,
+            )
+
+            await self.send_error(
+                connection=connection,
+                code=ChatErrorCode.INTERNAL_ERROR,
+                message="Unable to process chat event.",
+                request_id=request_id,
+                client_message_id=client_message_id,
+            )
+
+
+# ==========================================
+# Chat Event Handler Singleton
+# ==========================================
+
+chat_event_handler = ChatEventHandler()
+
+========== D:\mentor-student-platform\backend\app\chat\history.py ==========
+
+
+import asyncio
+import logging
+
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+from typing import TypeVar
+from uuid import UUID
+
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.database import AsyncSessionLocal
+
+from app.chat.constants import (
+    ChatErrorCode,
+    ChatProgrammingLanguage,
+    CHAT_ENABLED,
+    CHAT_HISTORY_ENABLED,
+    CHAT_HISTORY_TIMEOUT_SECONDS,
+    CHAT_CODE_SNIPPETS_ENABLED,
+    CHAT_TYPING_INDICATORS_ENABLED,
+)
+
+from app.chat.schemas import (
+    ChatHistoryQueryParams,
+    ChatHistoryResponse,
+    ChatSyncRequest,
+    ChatSyncResponse,
+    ChatMessageResponse,
+    ChatStatusResponse,
+    ChatStatisticsResponse,
+)
+
+from app.chat.repository import chat_repository
+
+from app.chat.service import (
+    AuthorizedChatSession,
+    ChatServiceError,
+    chat_service,
+)
+
+
+logger = logging.getLogger(__name__)
+
+ResponseType = TypeVar("ResponseType")
+
+MAX_DATABASE_SEQUENCE = (2 ** 63) - 1
+
+
+# ==========================================
+# Chat History Service
+# ==========================================
+
+class ChatHistoryService:
+
+    # ======================================
+    # Current UTC Time
+    # ======================================
+
+    @staticmethod
+    def get_current_time() -> datetime:
+
+        return datetime.now(timezone.utc)
+
+    # ======================================
+    # Check History Availability
+    # ======================================
+
+    @staticmethod
+    def ensure_enabled() -> None:
+
+        if not CHAT_ENABLED:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.CHAT_DISABLED,
+                message="Chat is currently disabled.",
+            )
+
+        if not CHAT_HISTORY_ENABLED:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.CHAT_DISABLED,
+                message="Chat history is disabled.",
+            )
+
+    # ======================================
+    # Validate Database Sequence
+    # ======================================
+
+    @staticmethod
+    def validate_sequence(
+        sequence: int | None,
+        *,
+        minimum: int = 0,
+    ) -> None:
+
+        if sequence is None:
+
+            return
+
+        if (
+            isinstance(sequence, bool)
+            or not isinstance(sequence, int)
+            or sequence < minimum
+            or sequence > MAX_DATABASE_SEQUENCE
+        ):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_PAGINATION,
+                message="Invalid message sequence.",
+            )
+
+    # ======================================
+    # Authorize History Access
+    # ======================================
+
+    async def get_authorized_access(
+        self,
+        db: AsyncSession,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+    ) -> AuthorizedChatSession:
+
+        self.ensure_enabled()
+
+        access = await chat_service.get_authorized_session(
+            db=db,
+            session_id=session_id,
+            user_id=user_id,
+            lock=True,
+        )
+
+        chat_service.ensure_history_access(
+            access
+        )
+
+        return access
+
+    # ======================================
+    # Execute History Operation
+    # ======================================
+
+    async def execute_operation(
+        self,
+        operation: Callable[
+            [AsyncSession],
+            Awaitable[ResponseType],
+        ],
+    ) -> ResponseType:
+
+        try:
+
+            async with asyncio.timeout(
+                CHAT_HISTORY_TIMEOUT_SECONDS
+            ):
+
+                async with AsyncSessionLocal() as db:
+
+                    async with db.begin():
+
+                        return await operation(db)
+
+        except ChatServiceError:
+
+            raise
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except TimeoutError as exc:
+
+            logger.warning(
+                "Chat history operation timed out."
+            )
+
+            raise ChatServiceError(
+                code=ChatErrorCode.HISTORY_TIMEOUT,
+                message=(
+                    "Chat history request timed out. "
+                    "Please try again."
+                ),
+            ) from exc
+
+        except SQLAlchemyError as exc:
+
+            logger.error(
+                "Chat history database error: %s",
+                type(exc).__name__,
+            )
+
+            raise ChatServiceError(
+                code=ChatErrorCode.HISTORY_FAILED,
+                message="Unable to retrieve chat history.",
+            ) from exc
+
+        except Exception as exc:
+
+            logger.error(
+                "Unexpected chat history error: %s",
+                type(exc).__name__,
+            )
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INTERNAL_ERROR,
+                message="Unable to process chat history.",
+            ) from exc
+
+    # ======================================
+    # Retrieve Paginated Chat History
+    # ======================================
+
+    async def get_history(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        query: ChatHistoryQueryParams,
+    ) -> ChatHistoryResponse:
+
+        self.validate_sequence(
+            query.before_sequence,
+            minimum=1,
+        )
+
+        self.validate_sequence(
+            query.after_sequence,
+            minimum=0,
+        )
+
+        if (
+            query.before_sequence is not None
+            and query.after_sequence is not None
+        ):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_PAGINATION,
+                message=(
+                    "Use either before_sequence "
+                    "or after_sequence, not both."
+                ),
+            )
+
+        async def operation(
+            db: AsyncSession,
+        ) -> ChatHistoryResponse:
+
+            await self.get_authorized_access(
+                db=db,
+                session_id=session_id,
+                user_id=user_id,
+            )
+
+            records, has_more = (
+                await chat_repository.get_history(
+                    db=db,
+                    session_id=session_id,
+                    limit=query.limit,
+                    before_sequence=query.before_sequence,
+                    after_sequence=query.after_sequence,
+                    message_type=query.message_type,
+                )
+            )
+
+            total_messages = (
+                await chat_repository.count_messages(
+                    db=db,
+                    session_id=session_id,
+                    message_type=query.message_type,
+                )
+            )
+
+            messages = [
+
+                chat_service.serialize_message(record)
+
+                for record in records
+            ]
+
+            oldest_sequence = (
+                messages[0].sequence
+                if messages
+                else None
+            )
+
+            newest_sequence = (
+                messages[-1].sequence
+                if messages
+                else None
+            )
+
+            next_before_sequence = None
+
+            next_after_sequence = None
+
+            if query.after_sequence is not None:
+
+                next_after_sequence = (
+                    newest_sequence
+                    if newest_sequence is not None
+                    else query.after_sequence
+                )
+
+            else:
+
+                if has_more:
+
+                    next_before_sequence = (
+                        oldest_sequence
+                    )
+
+                next_after_sequence = (
+                    newest_sequence
+                )
+
+            return ChatHistoryResponse(
+                session_id=session_id,
+                messages=messages,
+                limit=query.limit,
+                total_messages=total_messages,
+                has_more=has_more,
+                oldest_sequence=oldest_sequence,
+                newest_sequence=newest_sequence,
+                next_before_sequence=next_before_sequence,
+                next_after_sequence=next_after_sequence,
+                server_time=self.get_current_time(),
+            )
+
+        return await self.execute_operation(
+            operation
+        )
+
+    # ======================================
+    # Retrieve Individual Message
+    # ======================================
+
+    async def get_message(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        message_id: UUID,
+    ) -> ChatMessageResponse:
+
+        async def operation(
+            db: AsyncSession,
+        ) -> ChatMessageResponse:
+
+            await self.get_authorized_access(
+                db=db,
+                session_id=session_id,
+                user_id=user_id,
+            )
+
+            message = (
+                await chat_repository.get_message_by_id(
+                    db=db,
+                    session_id=session_id,
+                    message_id=message_id,
+                )
+            )
+
+            if message is None:
+
+                raise ChatServiceError(
+                    code=ChatErrorCode.MESSAGE_NOT_FOUND,
+                    message="Chat message not found.",
+                )
+
+            return chat_service.serialize_message(
+                message
+            )
+
+        return await self.execute_operation(
+            operation
+        )
+
+    # ======================================
+    # Retrieve Message by Sequence
+    # ======================================
+
+    async def get_message_by_sequence(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        sequence: int,
+    ) -> ChatMessageResponse:
+
+        self.validate_sequence(
+            sequence,
+            minimum=1,
+        )
+
+        async def operation(
+            db: AsyncSession,
+        ) -> ChatMessageResponse:
+
+            await self.get_authorized_access(
+                db=db,
+                session_id=session_id,
+                user_id=user_id,
+            )
+
+            message = (
+                await chat_repository.get_message_by_sequence(
+                    db=db,
+                    session_id=session_id,
+                    sequence=sequence,
+                )
+            )
+
+            if message is None:
+
+                raise ChatServiceError(
+                    code=ChatErrorCode.MESSAGE_NOT_FOUND,
+                    message="Chat message not found.",
+                )
+
+            return chat_service.serialize_message(
+                message
+            )
+
+        return await self.execute_operation(
+            operation
+        )
+
+    # ======================================
+    # Synchronize Missed Messages
+    # ======================================
+
+    async def synchronize_messages(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        payload: ChatSyncRequest,
+    ) -> ChatSyncResponse:
+
+        self.validate_sequence(
+            payload.last_received_sequence,
+            minimum=0,
+        )
+
+        async def operation(
+            db: AsyncSession,
+        ) -> ChatSyncResponse:
+
+            await self.get_authorized_access(
+                db=db,
+                session_id=session_id,
+                user_id=user_id,
+            )
+
+            last_sequence = (
+                await chat_repository.get_last_sequence(
+                    db=db,
+                    session_id=session_id,
+                )
+            )
+
+            requested_sequence = (
+                payload.last_received_sequence
+            )
+
+            if requested_sequence > last_sequence:
+
+                raise ChatServiceError(
+                    code=ChatErrorCode.INVALID_PAGINATION,
+                    message=(
+                        "Client sequence is ahead of the "
+                        "server. Reload chat history."
+                    ),
+                )
+
+            records, has_more = (
+                await chat_repository.get_messages_after(
+                    db=db,
+                    session_id=session_id,
+                    after_sequence=requested_sequence,
+                    limit=payload.limit,
+                )
+            )
+
+            messages = [
+
+                chat_service.serialize_message(record)
+
+                for record in records
+            ]
+
+            next_after_sequence = (
+
+                messages[-1].sequence
+
+                if messages
+
+                else requested_sequence
+            )
+
+            synchronized = (
+
+                not has_more
+
+                and next_after_sequence == last_sequence
+            )
+
+            return ChatSyncResponse(
+                session_id=session_id,
+                messages=messages,
+                requested_after_sequence=requested_sequence,
+                last_sequence=last_sequence,
+                next_after_sequence=next_after_sequence,
+                has_more=has_more,
+                synchronized=synchronized,
+                server_time=self.get_current_time(),
+            )
+
+        return await self.execute_operation(
+            operation
+        )
+
+    # ======================================
+    # Retrieve Chat Status
+    # ======================================
+
+    async def get_status(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+    ) -> ChatStatusResponse:
+
+        async def operation(
+            db: AsyncSession,
+        ) -> ChatStatusResponse:
+
+            access = (
+                await self.get_authorized_access(
+                    db=db,
+                    session_id=session_id,
+                    user_id=user_id,
+                )
+            )
+
+            can_send_messages = True
+
+            try:
+
+                chat_service.ensure_send_access(
+                    access
+                )
+
+            except ChatServiceError as exc:
+
+                if exc.code not in (
+                    ChatErrorCode.SESSION_NOT_ACTIVE,
+                    ChatErrorCode.SESSION_ENDED,
+                    ChatErrorCode.PERMISSION_DENIED,
+                ):
+
+                    raise
+
+                can_send_messages = False
+
+            statistics = (
+                await chat_repository.get_statistics(
+                    db=db,
+                    session_id=session_id,
+                )
+            )
+
+            return ChatStatusResponse(
+                session_id=session_id,
+                enabled=CHAT_ENABLED,
+                can_send_messages=can_send_messages,
+                can_view_history=True,
+                can_send_code=(
+                    can_send_messages
+                    and CHAT_CODE_SNIPPETS_ENABLED
+                ),
+                typing_enabled=(
+                    can_send_messages
+                    and CHAT_TYPING_INDICATORS_ENABLED
+                ),
+                total_messages=(
+                    statistics["total_messages"]
+                ),
+                last_sequence=(
+                    statistics["last_sequence"]
+                ),
+                last_message_at=(
+                    statistics["last_message_at"]
+                ),
+                supported_languages=[
+                    ChatProgrammingLanguage.PYTHON,
+                    ChatProgrammingLanguage.JAVASCRIPT,
+                ],
+                server_time=self.get_current_time(),
+            )
+
+        return await self.execute_operation(
+            operation
+        )
+
+    # ======================================
+    # Retrieve Chat Statistics
+    # ======================================
+
+    async def get_statistics(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+    ) -> ChatStatisticsResponse:
+
+        async def operation(
+            db: AsyncSession,
+        ) -> ChatStatisticsResponse:
+
+            await self.get_authorized_access(
+                db=db,
+                session_id=session_id,
+                user_id=user_id,
+            )
+
+            statistics = (
+                await chat_repository.get_statistics(
+                    db=db,
+                    session_id=session_id,
+                )
+            )
+
+            return ChatStatisticsResponse(
+                session_id=session_id,
+                total_messages=statistics["total_messages"],
+                text_messages=statistics["text_messages"],
+                code_messages=statistics["code_messages"],
+                system_messages=statistics["system_messages"],
+                mentor_messages=statistics["mentor_messages"],
+                student_messages=statistics["student_messages"],
+                first_message_at=statistics["first_message_at"],
+                last_message_at=statistics["last_message_at"],
+                last_sequence=statistics["last_sequence"],
+                server_time=self.get_current_time(),
+            )
+
+        return await self.execute_operation(
+            operation
+        )
+
+    # ======================================
+    # Count Missed Messages
+    # ======================================
+
+    async def count_missed_messages(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        last_received_sequence: int = 0,
+    ) -> int:
+
+        self.validate_sequence(
+            last_received_sequence,
+            minimum=0,
+        )
+
+        async def operation(
+            db: AsyncSession,
+        ) -> int:
+
+            await self.get_authorized_access(
+                db=db,
+                session_id=session_id,
+                user_id=user_id,
+            )
+
+            last_sequence = (
+                await chat_repository.get_last_sequence(
+                    db=db,
+                    session_id=session_id,
+                )
+            )
+
+            if last_received_sequence > last_sequence:
+
+                raise ChatServiceError(
+                    code=ChatErrorCode.INVALID_PAGINATION,
+                    message="Invalid synchronization sequence.",
+                )
+
+            return (
+                await chat_repository.count_messages_after(
+                    db=db,
+                    session_id=session_id,
+                    after_sequence=last_received_sequence,
+                )
+            )
+
+        return await self.execute_operation(
+            operation
+        )
+
+
+# ==========================================
+# Chat History Service Singleton
+# ==========================================
+
+chat_history_service = ChatHistoryService()
+
+========== D:\mentor-student-platform\backend\app\chat\repository.py ==========
+
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    select,
+    func,
+)
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.chat_message import ChatMessage
+from app.models.session import Session
+
+from app.chat.constants import (
+    ChatMessageType,
+    ChatMessageSource,
+    ChatProgrammingLanguage,
+    ChatSystemEventType,
+    CHAT_DEFAULT_PAGE_SIZE,
+    CHAT_MAX_PAGE_SIZE,
+)
+
+
+# ==========================================
+# Chat Repository
+# ==========================================
+
+class ChatRepository:
+
+    # ======================================
+    # Lock Parent Session
+    # ======================================
+
+    async def lock_session(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+    ) -> Session | None:
+
+        statement = (
+            select(Session)
+            .where(Session.id == session_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    # ======================================
+    # Get Message by ID
+    # ======================================
+
+    async def get_message_by_id(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        message_id: UUID,
+    ) -> ChatMessage | None:
+
+        statement = select(ChatMessage).where(
+            ChatMessage.id == message_id,
+            ChatMessage.session_id == session_id,
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    # ======================================
+    # Get Message by Sequence
+    # ======================================
+
+    async def get_message_by_sequence(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        sequence: int,
+    ) -> ChatMessage | None:
+
+        statement = select(ChatMessage).where(
+            ChatMessage.session_id == session_id,
+            ChatMessage.sequence == sequence,
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    # ======================================
+    # Find Existing Client Message
+    # ======================================
+
+    async def get_client_message(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        sender_id: UUID,
+        client_message_id: UUID,
+    ) -> ChatMessage | None:
+
+        statement = select(ChatMessage).where(
+            ChatMessage.session_id == session_id,
+            ChatMessage.sender_id == sender_id,
+            ChatMessage.client_message_id == client_message_id,
+            ChatMessage.source == ChatMessageSource.CLIENT.value,
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    # ======================================
+    # Find Existing System Message
+    # ======================================
+
+    async def get_system_message(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        system_event_key: str,
+    ) -> ChatMessage | None:
+
+        statement = select(ChatMessage).where(
+            ChatMessage.session_id == session_id,
+            ChatMessage.system_event_key == system_event_key,
+            ChatMessage.source == ChatMessageSource.SERVER.value,
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    # ======================================
+    # Get Last Message Sequence
+    # ======================================
+
+    async def get_last_sequence(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+    ) -> int:
+
+        statement = select(
+            func.coalesce(
+                func.max(ChatMessage.sequence),
+                0,
+            )
+        ).where(
+            ChatMessage.session_id == session_id
+        )
+
+        result = await db.execute(statement)
+
+        return int(result.scalar_one())
+
+    # ======================================
+    # Allocate Next Message Sequence
+    # ======================================
+
+    async def get_next_sequence(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+    ) -> int:
+
+        # Caller must hold the parent session row lock
+        # in the same database transaction.
+
+        last_sequence = await self.get_last_sequence(
+            db=db,
+            session_id=session_id,
+        )
+
+        return last_sequence + 1
+
+    # ======================================
+    # Create Client Message
+    # ======================================
+
+    async def create_client_message(
+        self,
+        db: AsyncSession,
+        *,
+        session_id: UUID,
+        sender_id: UUID,
+        sender_name: str,
+        sender_role: str,
+        client_message_id: UUID,
+        message_type: ChatMessageType,
+        content: str,
+        programming_language: (
+            ChatProgrammingLanguage | None
+        ) = None,
+    ) -> ChatMessage:
+
+        # Caller must validate permissions, acquire the
+        # session row lock and check for duplicates.
+
+        if message_type not in (
+            ChatMessageType.TEXT,
+            ChatMessageType.CODE,
+        ):
+
+            raise ValueError(
+                "Invalid client message type."
+            )
+
+        sequence = await self.get_next_sequence(
+            db=db,
+            session_id=session_id,
+        )
+
+        message = ChatMessage(
+
+            session_id=session_id,
+
+            sender_id=sender_id,
+
+            sender_name=sender_name,
+
+            sender_role=sender_role,
+
+            client_message_id=client_message_id,
+
+            sequence=sequence,
+
+            message_type=message_type.value,
+
+            source=ChatMessageSource.CLIENT.value,
+
+            content=content,
+
+            programming_language=(
+                programming_language.value
+                if programming_language is not None
+                else None
+            ),
+
+            system_event_type=None,
+
+            system_event_key=None,
+        )
+
+        db.add(message)
+
+        await db.flush()
+
+        await db.refresh(message)
+
+        return message
+
+    # ======================================
+    # Create System Message
+    # ======================================
+
+    async def create_system_message(
+        self,
+        db: AsyncSession,
+        *,
+        session_id: UUID,
+        system_event_type: ChatSystemEventType,
+        system_event_key: str,
+        content: str,
+    ) -> ChatMessage:
+
+        # Caller must hold the session row lock and
+        # check the system event key for duplicates.
+
+        sequence = await self.get_next_sequence(
+            db=db,
+            session_id=session_id,
+        )
+
+        message = ChatMessage(
+
+            session_id=session_id,
+
+            sender_id=None,
+
+            sender_name=None,
+
+            sender_role=None,
+
+            client_message_id=None,
+
+            sequence=sequence,
+
+            message_type=ChatMessageType.SYSTEM.value,
+
+            source=ChatMessageSource.SERVER.value,
+
+            content=content,
+
+            programming_language=None,
+
+            system_event_type=system_event_type.value,
+
+            system_event_key=system_event_key,
+        )
+
+        db.add(message)
+
+        await db.flush()
+
+        await db.refresh(message)
+
+        return message
+
+    # ======================================
+    # Get Latest Message
+    # ======================================
+
+    async def get_latest_message(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+    ) -> ChatMessage | None:
+
+        statement = (
+            select(ChatMessage)
+            .where(
+                ChatMessage.session_id == session_id
+            )
+            .order_by(
+                ChatMessage.sequence.desc()
+            )
+            .limit(1)
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    # ======================================
+    # Get First Message
+    # ======================================
+
+    async def get_first_message(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+    ) -> ChatMessage | None:
+
+        statement = (
+            select(ChatMessage)
+            .where(
+                ChatMessage.session_id == session_id
+            )
+            .order_by(
+                ChatMessage.sequence.asc()
+            )
+            .limit(1)
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    # ======================================
+    # Validate Pagination Limit
+    # ======================================
+
+    @staticmethod
+    def validate_limit(
+        limit: int,
+    ) -> int:
+
+        if not 1 <= limit <= CHAT_MAX_PAGE_SIZE:
+
+            raise ValueError(
+                f"Message limit must be between "
+                f"1 and {CHAT_MAX_PAGE_SIZE}."
+            )
+
+        return limit
+
+    # ======================================
+    # Get Latest Messages
+    # ======================================
+
+    async def get_latest_messages(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        *,
+        limit: int = CHAT_DEFAULT_PAGE_SIZE,
+        message_type: ChatMessageType | None = None,
+    ) -> tuple[list[ChatMessage], bool]:
+
+        limit = self.validate_limit(limit)
+
+        statement = select(ChatMessage).where(
+            ChatMessage.session_id == session_id
+        )
+
+        if message_type is not None:
+
+            statement = statement.where(
+                ChatMessage.message_type == message_type.value
+            )
+
+        statement = (
+            statement
+            .order_by(ChatMessage.sequence.desc())
+            .limit(limit + 1)
+        )
+
+        result = await db.execute(statement)
+
+        messages = list(
+            result.scalars().all()
+        )
+
+        has_more = len(messages) > limit
+
+        messages = messages[:limit]
+
+        # Return messages in chronological sequence.
+
+        messages.reverse()
+
+        return messages, has_more
+
+    # ======================================
+    # Get Older Messages
+    # ======================================
+
+    async def get_messages_before(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        before_sequence: int,
+        *,
+        limit: int = CHAT_DEFAULT_PAGE_SIZE,
+        message_type: ChatMessageType | None = None,
+    ) -> tuple[list[ChatMessage], bool]:
+
+        limit = self.validate_limit(limit)
+
+        if before_sequence < 1:
+
+            raise ValueError(
+                "Before sequence must be greater than zero."
+            )
+
+        statement = select(ChatMessage).where(
+
+            ChatMessage.session_id == session_id,
+
+            ChatMessage.sequence < before_sequence,
+        )
+
+        if message_type is not None:
+
+            statement = statement.where(
+                ChatMessage.message_type == message_type.value
+            )
+
+        statement = (
+            statement
+            .order_by(ChatMessage.sequence.desc())
+            .limit(limit + 1)
+        )
+
+        result = await db.execute(statement)
+
+        messages = list(
+            result.scalars().all()
+        )
+
+        has_more = len(messages) > limit
+
+        messages = messages[:limit]
+
+        messages.reverse()
+
+        return messages, has_more
+
+    # ======================================
+    # Get Newer or Missed Messages
+    # ======================================
+
+    async def get_messages_after(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        after_sequence: int,
+        *,
+        limit: int = CHAT_DEFAULT_PAGE_SIZE,
+        message_type: ChatMessageType | None = None,
+    ) -> tuple[list[ChatMessage], bool]:
+
+        limit = self.validate_limit(limit)
+
+        if after_sequence < 0:
+
+            raise ValueError(
+                "After sequence cannot be negative."
+            )
+
+        statement = select(ChatMessage).where(
+
+            ChatMessage.session_id == session_id,
+
+            ChatMessage.sequence > after_sequence,
+        )
+
+        if message_type is not None:
+
+            statement = statement.where(
+                ChatMessage.message_type == message_type.value
+            )
+
+        statement = (
+            statement
+            .order_by(ChatMessage.sequence.asc())
+            .limit(limit + 1)
+        )
+
+        result = await db.execute(statement)
+
+        messages = list(
+            result.scalars().all()
+        )
+
+        has_more = len(messages) > limit
+
+        messages = messages[:limit]
+
+        return messages, has_more
+
+    # ======================================
+    # Get Paginated Chat History
+    # ======================================
+
+    async def get_history(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        *,
+        limit: int = CHAT_DEFAULT_PAGE_SIZE,
+        before_sequence: int | None = None,
+        after_sequence: int | None = None,
+        message_type: ChatMessageType | None = None,
+    ) -> tuple[list[ChatMessage], bool]:
+
+        if (
+            before_sequence is not None
+            and after_sequence is not None
+        ):
+
+            raise ValueError(
+                "Cannot use both pagination cursors."
+            )
+
+        if before_sequence is not None:
+
+            return await self.get_messages_before(
+
+                db=db,
+
+                session_id=session_id,
+
+                before_sequence=before_sequence,
+
+                limit=limit,
+
+                message_type=message_type,
+            )
+
+        if after_sequence is not None:
+
+            return await self.get_messages_after(
+
+                db=db,
+
+                session_id=session_id,
+
+                after_sequence=after_sequence,
+
+                limit=limit,
+
+                message_type=message_type,
+            )
+
+        return await self.get_latest_messages(
+
+            db=db,
+
+            session_id=session_id,
+
+            limit=limit,
+
+            message_type=message_type,
+        )
+
+    # ======================================
+    # Count Messages
+    # ======================================
+
+    async def count_messages(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        *,
+        message_type: ChatMessageType | None = None,
+        sender_id: UUID | None = None,
+    ) -> int:
+
+        statement = select(
+            func.count(ChatMessage.id)
+        ).where(
+            ChatMessage.session_id == session_id
+        )
+
+        if message_type is not None:
+
+            statement = statement.where(
+                ChatMessage.message_type == message_type.value
+            )
+
+        if sender_id is not None:
+
+            statement = statement.where(
+                ChatMessage.sender_id == sender_id
+            )
+
+        result = await db.execute(statement)
+
+        return int(result.scalar_one())
+
+    # ======================================
+    # Count Messages After Sequence
+    # ======================================
+
+    async def count_messages_after(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+        after_sequence: int,
+    ) -> int:
+
+        if after_sequence < 0:
+
+            raise ValueError(
+                "After sequence cannot be negative."
+            )
+
+        statement = select(
+            func.count(ChatMessage.id)
+        ).where(
+
+            ChatMessage.session_id == session_id,
+
+            ChatMessage.sequence > after_sequence,
+        )
+
+        result = await db.execute(statement)
+
+        return int(result.scalar_one())
+
+    # ======================================
+    # Check Whether Session Has Messages
+    # ======================================
+
+    async def has_messages(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+    ) -> bool:
+
+        statement = select(
+
+            select(ChatMessage.id)
+            .where(
+                ChatMessage.session_id == session_id
+            )
+            .exists()
+        )
+
+        result = await db.execute(statement)
+
+        return bool(result.scalar_one())
+
+    # ======================================
+    # Get Chat Statistics
+    # ======================================
+
+    async def get_statistics(
+        self,
+        db: AsyncSession,
+        session_id: UUID,
+    ) -> dict[str, int | datetime | None]:
+
+        statement = select(
+
+            func.count(
+                ChatMessage.id
+            ).label("total_messages"),
+
+            func.count(
+                ChatMessage.id
+            ).filter(
+                ChatMessage.message_type
+                == ChatMessageType.TEXT.value
+            ).label("text_messages"),
+
+            func.count(
+                ChatMessage.id
+            ).filter(
+                ChatMessage.message_type
+                == ChatMessageType.CODE.value
+            ).label("code_messages"),
+
+            func.count(
+                ChatMessage.id
+            ).filter(
+                ChatMessage.message_type
+                == ChatMessageType.SYSTEM.value
+            ).label("system_messages"),
+
+            func.count(
+                ChatMessage.id
+            ).filter(
+                ChatMessage.sender_role == "mentor"
+            ).label("mentor_messages"),
+
+            func.count(
+                ChatMessage.id
+            ).filter(
+                ChatMessage.sender_role == "student"
+            ).label("student_messages"),
+
+            func.min(
+                ChatMessage.created_at
+            ).label("first_message_at"),
+
+            func.max(
+                ChatMessage.created_at
+            ).label("last_message_at"),
+
+            func.coalesce(
+                func.max(ChatMessage.sequence),
+                0,
+            ).label("last_sequence"),
+
+        ).where(
+            ChatMessage.session_id == session_id
+        )
+
+        result = await db.execute(statement)
+
+        row = result.mappings().one()
+
+        return {
+
+            "total_messages": int(
+                row["total_messages"]
+            ),
+
+            "text_messages": int(
+                row["text_messages"]
+            ),
+
+            "code_messages": int(
+                row["code_messages"]
+            ),
+
+            "system_messages": int(
+                row["system_messages"]
+            ),
+
+            "mentor_messages": int(
+                row["mentor_messages"]
+            ),
+
+            "student_messages": int(
+                row["student_messages"]
+            ),
+
+            "first_message_at": (
+                row["first_message_at"]
+            ),
+
+            "last_message_at": (
+                row["last_message_at"]
+            ),
+
+            "last_sequence": int(
+                row["last_sequence"]
+            ),
+        }
+
+
+# ==========================================
+# Chat Repository Singleton
+# ==========================================
+
+chat_repository = ChatRepository()
+
+========== D:\mentor-student-platform\backend\app\chat\schemas.py ==========
+
+
+from datetime import datetime
+from typing import Self
+from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+from app.chat.constants import (
+    ChatMessageType,
+    ChatMessageSource,
+    ChatProgrammingLanguage,
+    ChatDeliveryStatus,
+    ChatSystemEventType,
+    ChatErrorCode,
+    CHAT_CLIENT_MESSAGE_TYPES,
+    CHAT_MIN_MESSAGE_LENGTH,
+    CHAT_MAX_MESSAGE_LENGTH,
+    CHAT_MAX_MESSAGE_SIZE_BYTES,
+    CHAT_MAX_CODE_LENGTH,
+    CHAT_MAX_CODE_SIZE_BYTES,
+    CHAT_MAX_CODE_LINES,
+    CHAT_MAX_SYSTEM_MESSAGE_LENGTH,
+    CHAT_DEFAULT_PAGE_SIZE,
+    CHAT_MIN_PAGE_SIZE,
+    CHAT_MAX_PAGE_SIZE,
+    CHAT_MAX_SYNC_MESSAGES,
+    CHAT_MAX_PARTICIPANTS,
+    CHAT_TYPING_TIMEOUT_SECONDS,
+)
+
+
+# ==========================================
+# Base Chat Schema
+# ==========================================
+
+class ChatBaseSchema(BaseModel):
+
+    model_config = ConfigDict(
+        extra="forbid",
+        from_attributes=True,
+    )
+
+
+# ==========================================
+# Shared Message Content Validation
+# ==========================================
+
+def validate_message_content(
+    content: str,
+    message_type: ChatMessageType,
+    programming_language: ChatProgrammingLanguage | None,
+) -> str:
+
+    if "\x00" in content:
+
+        raise ValueError(
+            "Message content contains invalid characters."
+        )
+
+    # Normalize line endings while preserving code indentation.
+
+    content = (
+        content
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+    )
+
+    if not content.strip():
+
+        raise ValueError(
+            "Message content cannot be empty."
+        )
+
+    try:
+
+        content_size = len(
+            content.encode("utf-8")
+        )
+
+    except UnicodeEncodeError as exc:
+
+        raise ValueError(
+            "Message content contains invalid Unicode."
+        ) from exc
+
+    # ======================================
+    # Text Message Validation
+    # ======================================
+
+    if message_type == ChatMessageType.TEXT:
+
+        if programming_language is not None:
+
+            raise ValueError(
+                "Text messages cannot have a programming language."
+            )
+
+        if len(content) < CHAT_MIN_MESSAGE_LENGTH:
+
+            raise ValueError(
+                "Message content is too short."
+            )
+
+        if len(content) > CHAT_MAX_MESSAGE_LENGTH:
+
+            raise ValueError(
+                f"Text messages cannot exceed "
+                f"{CHAT_MAX_MESSAGE_LENGTH} characters."
+            )
+
+        if content_size > CHAT_MAX_MESSAGE_SIZE_BYTES:
+
+            raise ValueError(
+                "Text message exceeds the maximum byte size."
+            )
+
+    # ======================================
+    # Code Snippet Validation
+    # ======================================
+
+    elif message_type == ChatMessageType.CODE:
+
+        if programming_language is None:
+
+            raise ValueError(
+                "A programming language is required for code snippets."
+            )
+
+        if len(content) > CHAT_MAX_CODE_LENGTH:
+
+            raise ValueError(
+                f"Code snippets cannot exceed "
+                f"{CHAT_MAX_CODE_LENGTH} characters."
+            )
+
+        if content_size > CHAT_MAX_CODE_SIZE_BYTES:
+
+            raise ValueError(
+                "Code snippet exceeds the maximum byte size."
+            )
+
+        line_count = content.count("\n") + 1
+
+        if line_count > CHAT_MAX_CODE_LINES:
+
+            raise ValueError(
+                f"Code snippets cannot exceed "
+                f"{CHAT_MAX_CODE_LINES} lines."
+            )
+
+    # ======================================
+    # System Message Validation
+    # ======================================
+
+    elif message_type == ChatMessageType.SYSTEM:
+
+        if programming_language is not None:
+
+            raise ValueError(
+                "System messages cannot have a programming language."
+            )
+
+        if len(content) > CHAT_MAX_SYSTEM_MESSAGE_LENGTH:
+
+            raise ValueError(
+                f"System messages cannot exceed "
+                f"{CHAT_MAX_SYSTEM_MESSAGE_LENGTH} characters."
+            )
+
+    return content
+
+
+# ==========================================
+# Chat Message Send Request
+# ==========================================
+
+class ChatMessageSendRequest(ChatBaseSchema):
+
+    client_message_id: UUID
+
+    message_type: ChatMessageType = (
+        ChatMessageType.TEXT
+    )
+
+    content: str = Field(
+        min_length=1,
+        max_length=CHAT_MAX_CODE_LENGTH,
+    )
+
+    programming_language: (
+        ChatProgrammingLanguage | None
+    ) = None
+
+    @model_validator(mode="after")
+    def validate_message(self) -> Self:
+
+        if self.message_type not in CHAT_CLIENT_MESSAGE_TYPES:
+
+            raise ValueError(
+                "Clients can only send text or code messages."
+            )
+
+        self.content = validate_message_content(
+            content=self.content,
+            message_type=self.message_type,
+            programming_language=self.programming_language,
+        )
+
+        return self
+
+
+# ==========================================
+# Chat Message Response
+# ==========================================
+
+class ChatMessageResponse(ChatBaseSchema):
+
+    id: UUID
+
+    session_id: UUID
+
+    sender_id: UUID | None = None
+
+    sender_name: str | None = Field(
+        default=None,
+        max_length=255,
+    )
+
+    sender_role: str | None = Field(
+        default=None,
+        pattern=r"^(mentor|student)$",
+    )
+
+    client_message_id: UUID | None = None
+
+    sequence: int = Field(
+        ge=1,
+    )
+
+    message_type: ChatMessageType
+
+    source: ChatMessageSource
+
+    content: str = Field(
+        min_length=1,
+        max_length=CHAT_MAX_CODE_LENGTH,
+    )
+
+    programming_language: (
+        ChatProgrammingLanguage | None
+    ) = None
+
+    system_event_type: (
+        ChatSystemEventType | None
+    ) = None
+
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def validate_created_at(
+        cls,
+        value: datetime,
+    ) -> datetime:
+
+        if value.utcoffset() is None:
+
+            raise ValueError(
+                "Message timestamp must be timezone-aware."
+            )
+
+        return value
+
+    @model_validator(mode="after")
+    def validate_message_fields(self) -> Self:
+
+        if self.source == ChatMessageSource.CLIENT:
+
+            if self.message_type not in CHAT_CLIENT_MESSAGE_TYPES:
+
+                raise ValueError(
+                    "Invalid client message type."
+                )
+
+            if (
+                self.sender_id is None
+                or self.client_message_id is None
+                or not self.sender_name
+                or self.sender_role is None
+            ):
+
+                raise ValueError(
+                    "Client message sender information is required."
+                )
+
+            if self.system_event_type is not None:
+
+                raise ValueError(
+                    "Client messages cannot contain system events."
+                )
+
+        elif self.source == ChatMessageSource.SERVER:
+
+            if self.message_type != ChatMessageType.SYSTEM:
+
+                raise ValueError(
+                    "Invalid server message type."
+                )
+
+            if any(
+                value is not None
+                for value in (
+                    self.sender_id,
+                    self.sender_name,
+                    self.sender_role,
+                    self.client_message_id,
+                )
+            ):
+
+                raise ValueError(
+                    "System messages cannot contain client sender fields."
+                )
+
+            if self.system_event_type is None:
+
+                raise ValueError(
+                    "System event type is required."
+                )
+
+        validate_message_content(
+            content=self.content,
+            message_type=self.message_type,
+            programming_language=self.programming_language,
+        )
+
+        return self
+
+
+# ==========================================
+# Chat Message Acknowledgement
+# ==========================================
+
+class ChatMessageAcknowledgement(ChatBaseSchema):
+
+    message_id: UUID
+
+    client_message_id: UUID
+
+    session_id: UUID
+
+    sequence: int = Field(
+        ge=1,
+    )
+
+    persisted: bool = True
+
+    duplicate: bool = False
+
+    recipient_queued: bool = False
+
+    delivery_status: ChatDeliveryStatus = (
+        ChatDeliveryStatus.PERSISTED
+    )
+
+    created_at: datetime
+
+    @model_validator(mode="after")
+    def validate_delivery_status(self) -> Self:
+
+        if not self.persisted:
+
+            raise ValueError(
+                "Successful acknowledgements require persistence."
+            )
+
+        expected_status = (
+            ChatDeliveryStatus.QUEUED
+            if self.recipient_queued
+            else ChatDeliveryStatus.PERSISTED
+        )
+
+        if self.delivery_status != expected_status:
+
+            raise ValueError(
+                "Invalid acknowledgement delivery status."
+            )
+
+        if self.created_at.utcoffset() is None:
+
+            raise ValueError(
+                "Acknowledgement timestamp must be timezone-aware."
+            )
+
+        return self
+
+
+# ==========================================
+# Chat Typing Request
+# ==========================================
+
+class ChatTypingRequest(ChatBaseSchema):
+
+    is_typing: bool = Field(
+        strict=True,
+    )
+
+
+# ==========================================
+# Chat Typing Response
+# ==========================================
+
+class ChatTypingResponse(ChatBaseSchema):
+
+    session_id: UUID
+
+    user_id: UUID
+
+    full_name: str = Field(
+        min_length=1,
+        max_length=255,
+    )
+
+    role: str = Field(
+        pattern=r"^(mentor|student)$",
+    )
+
+    is_typing: bool
+
+    expires_at: datetime | None = None
+
+    updated_at: datetime
+
+    @model_validator(mode="after")
+    def validate_typing_state(self) -> Self:
+
+        if self.updated_at.utcoffset() is None:
+
+            raise ValueError(
+                "Typing timestamp must be timezone-aware."
+            )
+
+        if self.is_typing:
+
+            if self.expires_at is None:
+
+                raise ValueError(
+                    "Active typing state requires an expiration time."
+                )
+
+            if self.expires_at.utcoffset() is None:
+
+                raise ValueError(
+                    "Typing expiration must be timezone-aware."
+                )
+
+            if self.expires_at <= self.updated_at:
+
+                raise ValueError(
+                    "Typing expiration must follow the update time."
+                )
+
+        elif self.expires_at is not None:
+
+            raise ValueError(
+                "Inactive typing state cannot have an expiration time."
+            )
+
+        return self
+
+
+# ==========================================
+# Chat Typing State Response
+# ==========================================
+
+class ChatTypingStateResponse(ChatBaseSchema):
+
+    session_id: UUID
+
+    participants: list[ChatTypingResponse] = Field(
+        default_factory=list,
+        max_length=CHAT_MAX_PARTICIPANTS,
+    )
+
+    timeout_seconds: int = (
+        CHAT_TYPING_TIMEOUT_SECONDS
+    )
+
+    server_time: datetime
+
+
+# ==========================================
+# Internal System Message Request
+# ==========================================
+
+class ChatSystemMessageRequest(ChatBaseSchema):
+
+    session_id: UUID
+
+    system_event_type: ChatSystemEventType
+
+    system_event_key: str = Field(
+        min_length=1,
+        max_length=255,
+    )
+
+    content: str = Field(
+        min_length=1,
+        max_length=CHAT_MAX_SYSTEM_MESSAGE_LENGTH,
+    )
+
+    @field_validator("system_event_key")
+    @classmethod
+    def validate_event_key(
+        cls,
+        value: str,
+    ) -> str:
+
+        value = value.strip()
+
+        if not value or "\x00" in value:
+
+            raise ValueError(
+                "Invalid system event key."
+            )
+
+        try:
+
+            value.encode("utf-8")
+
+        except UnicodeEncodeError as exc:
+
+            raise ValueError(
+                "Invalid system event key encoding."
+            ) from exc
+
+        return value
+
+    @model_validator(mode="after")
+    def validate_system_message(self) -> Self:
+
+        self.content = validate_message_content(
+            content=self.content,
+            message_type=ChatMessageType.SYSTEM,
+            programming_language=None,
+        )
+
+        return self
+
+
+# ==========================================
+# Chat History Query Parameters
+# ==========================================
+
+class ChatHistoryQueryParams(ChatBaseSchema):
+
+    limit: int = Field(
+        default=CHAT_DEFAULT_PAGE_SIZE,
+        ge=CHAT_MIN_PAGE_SIZE,
+        le=CHAT_MAX_PAGE_SIZE,
+    )
+
+    before_sequence: int | None = Field(
+        default=None,
+        ge=1,
+    )
+
+    after_sequence: int | None = Field(
+        default=None,
+        ge=0,
+    )
+
+    message_type: ChatMessageType | None = None
+
+    @model_validator(mode="after")
+    def validate_pagination(self) -> Self:
+
+        if (
+            self.before_sequence is not None
+            and self.after_sequence is not None
+        ):
+
+            raise ValueError(
+                "Use either before_sequence or "
+                "after_sequence, not both."
+            )
+
+        return self
+
+
+# ==========================================
+# Chat History Response
+# ==========================================
+
+class ChatHistoryResponse(ChatBaseSchema):
+
+    session_id: UUID
+
+    messages: list[ChatMessageResponse] = Field(
+        default_factory=list,
+        max_length=CHAT_MAX_PAGE_SIZE,
+    )
+
+    limit: int = Field(
+        ge=CHAT_MIN_PAGE_SIZE,
+        le=CHAT_MAX_PAGE_SIZE,
+    )
+
+    total_messages: int = Field(
+        ge=0,
+    )
+
+    has_more: bool = False
+
+    oldest_sequence: int | None = Field(
+        default=None,
+        ge=1,
+    )
+
+    newest_sequence: int | None = Field(
+        default=None,
+        ge=1,
+    )
+
+    next_before_sequence: int | None = Field(
+        default=None,
+        ge=1,
+    )
+
+    next_after_sequence: int | None = Field(
+        default=None,
+        ge=0,
+    )
+
+    server_time: datetime
+
+
+# ==========================================
+# Chat Synchronization Request
+# ==========================================
+
+class ChatSyncRequest(ChatBaseSchema):
+
+    last_received_sequence: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    limit: int = Field(
+        default=CHAT_MAX_SYNC_MESSAGES,
+        ge=1,
+        le=CHAT_MAX_SYNC_MESSAGES,
+    )
+
+
+# ==========================================
+# Chat Synchronization Response
+# ==========================================
+
+class ChatSyncResponse(ChatBaseSchema):
+
+    session_id: UUID
+
+    messages: list[ChatMessageResponse] = Field(
+        default_factory=list,
+        max_length=CHAT_MAX_SYNC_MESSAGES,
+    )
+
+    requested_after_sequence: int = Field(
+        ge=0,
+    )
+
+    last_sequence: int = Field(
+        ge=0,
+    )
+
+    next_after_sequence: int = Field(
+        ge=0,
+    )
+
+    has_more: bool = False
+
+    synchronized: bool = False
+
+    server_time: datetime
+
+
+# ==========================================
+# Chat Status Response
+# ==========================================
+
+class ChatStatusResponse(ChatBaseSchema):
+
+    session_id: UUID
+
+    enabled: bool
+
+    can_send_messages: bool
+
+    can_view_history: bool
+
+    can_send_code: bool
+
+    typing_enabled: bool
+
+    total_messages: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    last_sequence: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    last_message_at: datetime | None = None
+
+    supported_languages: list[
+        ChatProgrammingLanguage
+    ] = Field(
+        default_factory=lambda: [
+            ChatProgrammingLanguage.PYTHON,
+            ChatProgrammingLanguage.JAVASCRIPT,
+        ],
+    )
+
+    server_time: datetime
+
+
+# ==========================================
+# Chat Error Response
+# ==========================================
+
+class ChatErrorResponse(ChatBaseSchema):
+
+    code: ChatErrorCode
+
+    message: str = Field(
+        min_length=1,
+        max_length=500,
+    )
+
+    session_id: UUID | None = None
+
+    client_message_id: UUID | None = None
+
+    recoverable: bool = True
+
+    retry_after_seconds: int | None = Field(
+        default=None,
+        ge=1,
+    )
+
+
+# ==========================================
+# Chat Statistics Response
+# ==========================================
+
+class ChatStatisticsResponse(ChatBaseSchema):
+
+    session_id: UUID
+
+    total_messages: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    text_messages: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    code_messages: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    system_messages: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    mentor_messages: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    student_messages: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    first_message_at: datetime | None = None
+
+    last_message_at: datetime | None = None
+
+    last_sequence: int = Field(
+        default=0,
+        ge=0,
+    )
+
+    server_time: datetime
+
+========== D:\mentor-student-platform\backend\app\chat\service.py ==========
+
+
+import asyncio
+import logging
+import math
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from uuid import UUID
+
+from fastapi import HTTPException
+
+from pydantic import ValidationError
+
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.database import AsyncSessionLocal
+
+from app.models.user import User
+from app.models.session import Session, SessionStatus
+from app.models.chat_message import ChatMessage
+
+from app.services.session_service import session_service
+from app.services.session_access_service import (
+    session_access_service,
+)
+
+from app.chat.repository import chat_repository
+
+from app.chat.constants import (
+    ChatErrorCode,
+    ChatMessageType,
+    ChatMessageSource,
+    CHAT_ENABLED,
+    CHAT_CODE_SNIPPETS_ENABLED,
+    CHAT_SYSTEM_MESSAGES_ENABLED,
+    CHAT_HISTORY_ENABLED,
+    CHAT_HISTORY_AFTER_SESSION_ENABLED,
+    CHAT_MAX_MESSAGES_PER_SECOND,
+    CHAT_MAX_MESSAGES_PER_MINUTE,
+    CHAT_RATE_LIMIT_WINDOW_SECONDS,
+    CHAT_PERSISTENCE_TIMEOUT_SECONDS,
+)
+
+from app.chat.schemas import (
+    ChatMessageSendRequest,
+    ChatMessageResponse,
+    ChatSystemMessageRequest,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# Chat Service Exception
+# ==========================================
+
+class ChatServiceError(Exception):
+
+    def __init__(
+        self,
+        code: ChatErrorCode,
+        message: str,
+        *,
+        recoverable: bool = True,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+
+        super().__init__(message)
+
+        self.code = code
+
+        self.message = message
+
+        self.recoverable = recoverable
+
+        self.retry_after_seconds = (
+            retry_after_seconds
+        )
+
+
+# ==========================================
+# Chat Persistence Result
+# ==========================================
+
+@dataclass(frozen=True, slots=True)
+class ChatPersistenceResult:
+
+    message: ChatMessageResponse
+
+    duplicate: bool = False
+
+
+# ==========================================
+# Authorized Chat Session
+# ==========================================
+
+@dataclass(frozen=True, slots=True)
+class AuthorizedChatSession:
+
+    session: Session
+
+    user: User
+
+    role: str
+
+
+# ==========================================
+# Chat Service
+# ==========================================
+
+class ChatService:
+
+    # ======================================
+    # Current UTC Time
+    # ======================================
+
+    @staticmethod
+    def get_current_time() -> datetime:
+
+        return datetime.now(timezone.utc)
+
+    # ======================================
+    # Check Chat Availability
+    # ======================================
+
+    @staticmethod
+    def ensure_chat_enabled() -> None:
+
+        if not CHAT_ENABLED:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.CHAT_DISABLED,
+
+                message="Chat is currently disabled.",
+            )
+
+    # ======================================
+    # Convert Session Permission Errors
+    # ======================================
+
+    @staticmethod
+    def convert_http_error(
+        exc: HTTPException,
+    ) -> ChatServiceError:
+
+        if exc.status_code == 404:
+
+            return ChatServiceError(
+
+                code=ChatErrorCode.SESSION_NOT_FOUND,
+
+                message="Session not found.",
+
+                recoverable=False,
+            )
+
+        if exc.status_code in (401, 403):
+
+            return ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message="Chat access is not permitted.",
+
+                recoverable=False,
+            )
+
+        if exc.status_code == 409:
+
+            return ChatServiceError(
+
+                code=ChatErrorCode.SESSION_NOT_ACTIVE,
+
+                message="The session is not available.",
+            )
+
+        return ChatServiceError(
+
+            code=ChatErrorCode.SERVICE_UNAVAILABLE,
+
+            message="Chat is temporarily unavailable.",
+        )
+
+    # ======================================
+    # Load Current Authenticated User
+    # ======================================
+
+    async def get_current_user(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+    ) -> User:
+
+        statement = (
+
+            select(User)
+
+            .where(
+                User.id == user_id
+            )
+
+            .execution_options(
+                populate_existing=True
+            )
+        )
+
+        result = await db.execute(statement)
+
+        user = result.scalar_one_or_none()
+
+        if user is None:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message="User account is unavailable.",
+
+                recoverable=False,
+            )
+
+        try:
+
+            session_service.validate_user(user)
+
+        except HTTPException as exc:
+
+            raise self.convert_http_error(exc) from exc
+
+        return user
+
+    # ======================================
+    # Authorize Session Participant
+    # ======================================
+
+    async def get_authorized_session(
+        self,
+        db: AsyncSession,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        lock: bool = True,
+    ) -> AuthorizedChatSession:
+
+        self.ensure_chat_enabled()
+
+        user = await self.get_current_user(
+
+            db=db,
+
+            user_id=user_id,
+        )
+
+        try:
+
+            session = (
+                await session_service.get_authorized_session(
+
+                    db=db,
+
+                    session_id=session_id,
+
+                    current_user=user,
+
+                    lock=lock,
+
+                    load_relationships=True,
+                )
+            )
+
+            # Refresh the user after waiting for
+            # the session row lock.
+
+            user = await self.get_current_user(
+
+                db=db,
+
+                user_id=user_id,
+            )
+
+            role = session_service.validate_participant(
+
+                session=session,
+
+                current_user=user,
+            )
+
+        except HTTPException as exc:
+
+            raise self.convert_http_error(exc) from exc
+
+        return AuthorizedChatSession(
+
+            session=session,
+
+            user=user,
+
+            role=role,
+        )
+
+    # ======================================
+    # Validate History Access
+    # ======================================
+
+    def ensure_history_access(
+        self,
+        access: AuthorizedChatSession,
+    ) -> None:
+
+        if not CHAT_HISTORY_ENABLED:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.CHAT_DISABLED,
+
+                message="Chat history is disabled.",
+            )
+
+        session = access.session
+
+        current_status = SessionStatus(
+            session.status
+        )
+
+        if current_status in (
+
+            SessionStatus.PENDING,
+
+            SessionStatus.REJECTED,
+        ):
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message="Chat history is unavailable.",
+            )
+
+        now = self.get_current_time()
+
+        session_ended = (
+
+            current_status in (
+
+                SessionStatus.COMPLETED,
+
+                SessionStatus.CANCELLED,
+
+                SessionStatus.EXPIRED,
+            )
+
+            or now >= session.scheduled_end
+        )
+
+        if (
+            session_ended
+            and not CHAT_HISTORY_AFTER_SESSION_ENABLED
+        ):
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.SESSION_ENDED,
+
+                message="Chat history is no longer available.",
+            )
+
+    # ======================================
+    # Validate Active Chat Permissions
+    # ======================================
+
+    def ensure_send_access(
+        self,
+        access: AuthorizedChatSession,
+    ) -> None:
+
+        session = access.session
+
+        now = self.get_current_time()
+
+        current_status = SessionStatus(
+            session.status
+        )
+
+        if (
+
+            current_status in (
+
+                SessionStatus.COMPLETED,
+
+                SessionStatus.CANCELLED,
+
+                SessionStatus.EXPIRED,
+
+                SessionStatus.REJECTED,
+            )
+
+            or now >= session.scheduled_end
+        ):
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.SESSION_ENDED,
+
+                message="This session has ended.",
+            )
+
+        if current_status != SessionStatus.IN_PROGRESS:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.SESSION_NOT_ACTIVE,
+
+                message=(
+                    "Chat is available after "
+                    "the session starts."
+                ),
+            )
+
+        try:
+
+            permissions = (
+                session_access_service.calculate_permissions(
+
+                    session=session,
+
+                    current_user=access.user,
+
+                    now=now,
+                )
+            )
+
+        except HTTPException as exc:
+
+            raise self.convert_http_error(exc) from exc
+
+        if not permissions.can_chat:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERMISSION_DENIED,
+
+                message=(
+                    "You cannot send messages "
+                    "in this session right now."
+                ),
+            )
+
+    # ======================================
+    # Validate Client Message Payload
+    # ======================================
+
+    @staticmethod
+    def validate_client_payload(
+        payload: ChatMessageSendRequest,
+    ) -> ChatMessageSendRequest:
+
+        try:
+
+            validated = (
+                ChatMessageSendRequest.model_validate(
+                    payload.model_dump()
+                )
+            )
+
+        except ValidationError as exc:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INVALID_MESSAGE,
+
+                message="Invalid chat message.",
+            ) from exc
+
+        if (
+
+            validated.message_type
+            == ChatMessageType.CODE
+
+            and not CHAT_CODE_SNIPPETS_ENABLED
+        ):
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INVALID_CODE_SNIPPET,
+
+                message="Code snippet messaging is disabled.",
+            )
+
+        return validated
+
+    # ======================================
+    # Validate Duplicate Client Message
+    # ======================================
+
+    @staticmethod
+    def validate_duplicate_message(
+        existing: ChatMessage,
+        payload: ChatMessageSendRequest,
+    ) -> None:
+
+        requested_language = (
+
+            payload.programming_language.value
+
+            if payload.programming_language is not None
+
+            else None
+        )
+
+        matches = (
+
+            existing.message_type
+            == payload.message_type.value
+
+            and existing.content
+            == payload.content
+
+            and existing.programming_language
+            == requested_language
+
+            and existing.source
+            == ChatMessageSource.CLIENT.value
+        )
+
+        if not matches:
+
+            raise ChatServiceError(
+
+                code=(
+                    ChatErrorCode.DUPLICATE_MESSAGE_CONFLICT
+                ),
+
+                message=(
+                    "This client message ID has already "
+                    "been used for different content."
+                ),
+            )
+
+    # ======================================
+    # Validate Duplicate System Message
+    # ======================================
+
+    @staticmethod
+    def validate_duplicate_system_message(
+        existing: ChatMessage,
+        payload: ChatSystemMessageRequest,
+    ) -> None:
+
+        matches = (
+
+            existing.system_event_type
+            == payload.system_event_type.value
+
+            and existing.content
+            == payload.content
+
+            and existing.message_type
+            == ChatMessageType.SYSTEM.value
+
+            and existing.source
+            == ChatMessageSource.SERVER.value
+        )
+
+        if not matches:
+
+            raise ChatServiceError(
+
+                code=(
+                    ChatErrorCode.DUPLICATE_MESSAGE_CONFLICT
+                ),
+
+                message=(
+                    "This system event key has already "
+                    "been used for a different event."
+                ),
+            )
+
+    # ======================================
+    # Enforce Persistent Message Rate Limits
+    # ======================================
+
+    async def enforce_rate_limit(
+        self,
+        db: AsyncSession,
+        *,
+        session_id: UUID,
+        sender_id: UUID,
+    ) -> None:
+
+        now = self.get_current_time()
+
+        minute_cutoff = now - timedelta(
+
+            seconds=CHAT_RATE_LIMIT_WINDOW_SECONDS
+        )
+
+        second_cutoff = now - timedelta(
+            seconds=1
+        )
+
+        statement = (
+
+            select(
+                ChatMessage.created_at
+            )
+
+            .where(
+
+                ChatMessage.session_id
+                == session_id,
+
+                ChatMessage.sender_id
+                == sender_id,
+
+                ChatMessage.source
+                == ChatMessageSource.CLIENT.value,
+
+                ChatMessage.created_at
+                > minute_cutoff,
+            )
+
+            .order_by(
+                ChatMessage.created_at.desc()
+            )
+
+            .limit(
+                CHAT_MAX_MESSAGES_PER_MINUTE
+            )
+        )
+
+        result = await db.execute(statement)
+
+        timestamps = list(
+            result.scalars().all()
+        )
+
+        recent_second = [
+
+            timestamp
+
+            for timestamp in timestamps
+
+            if timestamp > second_cutoff
+        ]
+
+        retry_after = 0
+
+        # Per-second rate limit.
+
+        if (
+            len(recent_second)
+            >= CHAT_MAX_MESSAGES_PER_SECOND
+        ):
+
+            threshold_timestamp = recent_second[
+                CHAT_MAX_MESSAGES_PER_SECOND - 1
+            ]
+
+            available_at = (
+                threshold_timestamp
+                + timedelta(seconds=1)
+            )
+
+            retry_after = max(
+
+                retry_after,
+
+                math.ceil(
+                    (
+                        available_at - now
+                    ).total_seconds()
+                ),
+
+                1,
+            )
+
+        # Per-minute rate limit.
+
+        if (
+            len(timestamps)
+            >= CHAT_MAX_MESSAGES_PER_MINUTE
+        ):
+
+            threshold_timestamp = timestamps[
+                CHAT_MAX_MESSAGES_PER_MINUTE - 1
+            ]
+
+            available_at = (
+
+                threshold_timestamp
+
+                + timedelta(
+                    seconds=CHAT_RATE_LIMIT_WINDOW_SECONDS
+                )
+            )
+
+            retry_after = max(
+
+                retry_after,
+
+                math.ceil(
+                    (
+                        available_at - now
+                    ).total_seconds()
+                ),
+
+                1,
+            )
+
+        if retry_after > 0:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.RATE_LIMIT_EXCEEDED,
+
+                message=(
+                    "You are sending messages too quickly. "
+                    "Please wait before trying again."
+                ),
+
+                retry_after_seconds=retry_after,
+            )
+
+    # ======================================
+    # Serialize Persisted Message
+    # ======================================
+
+    @staticmethod
+    def serialize_message(
+        message: ChatMessage,
+    ) -> ChatMessageResponse:
+
+        return ChatMessageResponse.model_validate(
+            message
+        )
+
+    # ======================================
+    # Persist Client Message Transaction
+    # ======================================
+
+    async def persist_client_message(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        payload: ChatMessageSendRequest,
+    ) -> ChatPersistenceResult:
+
+        async with AsyncSessionLocal() as db:
+
+            async with db.begin():
+
+                # Authorize and lock the parent session.
+                # The lock remains held until commit.
+
+                access = await self.get_authorized_session(
+
+                    db=db,
+
+                    session_id=session_id,
+
+                    user_id=user_id,
+
+                    lock=True,
+                )
+
+                # Check idempotency before allocating
+                # a sequence or consuming rate limits.
+
+                existing = (
+                    await chat_repository.get_client_message(
+
+                        db=db,
+
+                        session_id=session_id,
+
+                        sender_id=user_id,
+
+                        client_message_id=(
+                            payload.client_message_id
+                        ),
+                    )
+                )
+
+                if existing is not None:
+
+                    self.ensure_history_access(access)
+
+                    self.validate_duplicate_message(
+
+                        existing=existing,
+
+                        payload=payload,
+                    )
+
+                    return ChatPersistenceResult(
+
+                        message=self.serialize_message(
+                            existing
+                        ),
+
+                        duplicate=True,
+                    )
+
+                # New messages require an active session.
+
+                self.ensure_send_access(access)
+
+                await self.enforce_rate_limit(
+
+                    db=db,
+
+                    session_id=session_id,
+
+                    sender_id=user_id,
+                )
+
+                # Recheck the session time after
+                # completing database queries.
+
+                self.ensure_send_access(access)
+
+                message = (
+                    await chat_repository.create_client_message(
+
+                        db=db,
+
+                        session_id=session_id,
+
+                        sender_id=access.user.id,
+
+                        sender_name=access.user.full_name,
+
+                        sender_role=access.role,
+
+                        client_message_id=(
+                            payload.client_message_id
+                        ),
+
+                        message_type=payload.message_type,
+
+                        content=payload.content,
+
+                        programming_language=(
+                            payload.programming_language
+                        ),
+                    )
+                )
+
+                # Use the actual persistence time rather
+                # than PostgreSQL's transaction start time.
+
+                message.created_at = (
+                    self.get_current_time()
+                )
+
+                await db.flush()
+
+                # Validate the session deadline again
+                # before allowing the transaction to commit.
+
+                self.ensure_send_access(access)
+
+                response = self.serialize_message(
+                    message
+                )
+
+                result = ChatPersistenceResult(
+
+                    message=response,
+
+                    duplicate=False,
+                )
+
+            # Transaction committed successfully.
+
+            return result
+
+    # ======================================
+    # Public Client Message Service
+    # ======================================
+
+    async def send_message(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        payload: ChatMessageSendRequest,
+    ) -> ChatPersistenceResult:
+
+        self.ensure_chat_enabled()
+
+        payload = self.validate_client_payload(
+            payload
+        )
+
+        try:
+
+            async with asyncio.timeout(
+                CHAT_PERSISTENCE_TIMEOUT_SECONDS
+            ):
+
+                return await self.persist_client_message(
+
+                    session_id=session_id,
+
+                    user_id=user_id,
+
+                    payload=payload,
+                )
+
+        except ChatServiceError:
+
+            raise
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except TimeoutError as exc:
+
+            logger.warning(
+                "Chat message persistence timed out."
+            )
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERSISTENCE_TIMEOUT,
+
+                message=(
+                    "Message confirmation timed out. "
+                    "Retry using the same client message ID."
+                ),
+            ) from exc
+
+        except SQLAlchemyError as exc:
+
+            logger.error(
+
+                "Chat database operation failed: %s",
+
+                type(exc).__name__,
+            )
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERSISTENCE_FAILED,
+
+                message=(
+                    "Unable to confirm message persistence. "
+                    "Please retry using the same message ID."
+                ),
+            ) from exc
+
+        except Exception as exc:
+
+            logger.error(
+
+                "Unexpected chat service error: %s",
+
+                type(exc).__name__,
+            )
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INTERNAL_ERROR,
+
+                message="Unable to process the chat message.",
+            ) from exc
+
+    # ======================================
+    # Persist Internal System Message
+    # ======================================
+
+    async def persist_system_message(
+        self,
+        *,
+        payload: ChatSystemMessageRequest,
+    ) -> ChatPersistenceResult:
+
+        async with AsyncSessionLocal() as db:
+
+            async with db.begin():
+
+                # System messages do not have a
+                # client sender or authenticated user.
+
+                session = await chat_repository.lock_session(
+
+                    db=db,
+
+                    session_id=payload.session_id,
+                )
+
+                if session is None:
+
+                    raise ChatServiceError(
+
+                        code=ChatErrorCode.SESSION_NOT_FOUND,
+
+                        message="Session not found.",
+                    )
+
+                existing = (
+                    await chat_repository.get_system_message(
+
+                        db=db,
+
+                        session_id=payload.session_id,
+
+                        system_event_key=(
+                            payload.system_event_key
+                        ),
+                    )
+                )
+
+                if existing is not None:
+
+                    self.validate_duplicate_system_message(
+
+                        existing=existing,
+
+                        payload=payload,
+                    )
+
+                    return ChatPersistenceResult(
+
+                        message=self.serialize_message(
+                            existing
+                        ),
+
+                        duplicate=True,
+                    )
+
+                if session.status in (
+
+                    SessionStatus.PENDING.value,
+
+                    SessionStatus.REJECTED.value,
+                ):
+
+                    raise ChatServiceError(
+
+                        code=ChatErrorCode.SESSION_NOT_ACTIVE,
+
+                        message=(
+                            "System chat messages are "
+                            "unavailable for this session."
+                        ),
+                    )
+
+                message = (
+                    await chat_repository.create_system_message(
+
+                        db=db,
+
+                        session_id=payload.session_id,
+
+                        system_event_type=(
+                            payload.system_event_type
+                        ),
+
+                        system_event_key=(
+                            payload.system_event_key
+                        ),
+
+                        content=payload.content,
+                    )
+                )
+
+                message.created_at = (
+                    self.get_current_time()
+                )
+
+                await db.flush()
+
+                result = ChatPersistenceResult(
+
+                    message=self.serialize_message(
+                        message
+                    ),
+
+                    duplicate=False,
+                )
+
+            return result
+
+    # ======================================
+    # Internal System Message Service
+    # ======================================
+
+    async def create_system_message(
+        self,
+        *,
+        payload: ChatSystemMessageRequest,
+    ) -> ChatPersistenceResult:
+
+        self.ensure_chat_enabled()
+
+        if not CHAT_SYSTEM_MESSAGES_ENABLED:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.CHAT_DISABLED,
+
+                message="System chat messages are disabled.",
+            )
+
+        try:
+
+            payload = (
+                ChatSystemMessageRequest.model_validate(
+                    payload.model_dump()
+                )
+            )
+
+        except ValidationError as exc:
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INVALID_SYSTEM_EVENT,
+
+                message="Invalid system message.",
+            ) from exc
+
+        try:
+
+            async with asyncio.timeout(
+                CHAT_PERSISTENCE_TIMEOUT_SECONDS
+            ):
+
+                return await self.persist_system_message(
+                    payload=payload
+                )
+
+        except ChatServiceError:
+
+            raise
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except TimeoutError as exc:
+
+            logger.warning(
+                "System chat message persistence timed out."
+            )
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERSISTENCE_TIMEOUT,
+
+                message=(
+                    "System message confirmation timed out. "
+                    "Retry using the same event key."
+                ),
+            ) from exc
+
+        except SQLAlchemyError as exc:
+
+            logger.error(
+
+                "System chat database operation failed: %s",
+
+                type(exc).__name__,
+            )
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.PERSISTENCE_FAILED,
+
+                message="Unable to persist the system message.",
+            ) from exc
+
+        except Exception as exc:
+
+            logger.error(
+
+                "Unexpected system chat error: %s",
+
+                type(exc).__name__,
+            )
+
+            raise ChatServiceError(
+
+                code=ChatErrorCode.INTERNAL_ERROR,
+
+                message="Unable to process the system message.",
+            ) from exc
+
+
+# ==========================================
+# Chat Service Singleton
+# ==========================================
+
+chat_service = ChatService()
+
+========== D:\mentor-student-platform\backend\app\chat\snippets.py ==========
+
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from app.chat.constants import (
+    ChatErrorCode,
+    ChatMessageType,
+    ChatProgrammingLanguage,
+    CHAT_CODE_SNIPPETS_ENABLED,
+    CHAT_MAX_CODE_LENGTH,
+    CHAT_MAX_CODE_SIZE_BYTES,
+    CHAT_MAX_CODE_LINES,
+)
+
+from app.chat.schemas import (
+    ChatMessageSendRequest,
+    ChatMessageResponse,
+    validate_message_content,
+)
+
+from app.chat.service import ChatServiceError
+
+
+# ==========================================
+# Code Snippet Metadata
+# ==========================================
+
+@dataclass(frozen=True, slots=True)
+class CodeSnippetMetadata:
+
+    language: ChatProgrammingLanguage
+
+    filename: str
+
+    character_count: int
+
+    byte_count: int
+
+    line_count: int
+
+    is_multiline: bool
+
+
+# ==========================================
+# Code Snippet Service
+# ==========================================
+
+class CodeSnippetService:
+
+    # ======================================
+    # Supported Language Configuration
+    # ======================================
+
+    LANGUAGE_CONFIG = {
+
+        ChatProgrammingLanguage.PYTHON: {
+            "name": "Python",
+            "extension": ".py",
+            "filename": "snippet.py",
+            "monaco_language": "python",
+        },
+
+        ChatProgrammingLanguage.JAVASCRIPT: {
+            "name": "JavaScript",
+            "extension": ".js",
+            "filename": "snippet.js",
+            "monaco_language": "javascript",
+        },
+    }
+
+    # ======================================
+    # Check Feature Availability
+    # ======================================
+
+    @staticmethod
+    def ensure_enabled() -> None:
+
+        if not CHAT_CODE_SNIPPETS_ENABLED:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_CODE_SNIPPET,
+                message="Code snippet messaging is disabled.",
+            )
+
+    # ======================================
+    # Normalize Programming Language
+    # ======================================
+
+    @staticmethod
+    def normalize_language(
+        language: str | ChatProgrammingLanguage,
+    ) -> ChatProgrammingLanguage:
+
+        if isinstance(
+            language,
+            ChatProgrammingLanguage,
+        ):
+
+            return language
+
+        if not isinstance(language, str):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.UNSUPPORTED_LANGUAGE,
+                message="Invalid programming language.",
+            )
+
+        try:
+
+            return ChatProgrammingLanguage(
+                language.strip().lower()
+            )
+
+        except ValueError as exc:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.UNSUPPORTED_LANGUAGE,
+                message=(
+                    "Only Python and JavaScript "
+                    "code snippets are supported."
+                ),
+            ) from exc
+
+    # ======================================
+    # Normalize Code Line Endings
+    # ======================================
+
+    @staticmethod
+    def normalize_content(
+        content: str,
+    ) -> str:
+
+        if not isinstance(content, str):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_CODE_SNIPPET,
+                message="Code content must be a string.",
+            )
+
+        # Preserve indentation, tabs, spaces
+        # and trailing newlines.
+
+        return (
+            content
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+        )
+
+    # ======================================
+    # Validate Code Snippet
+    # ======================================
+
+    def validate_snippet(
+        self,
+        *,
+        content: str,
+        language: str | ChatProgrammingLanguage,
+    ) -> str:
+
+        self.ensure_enabled()
+
+        language = self.normalize_language(
+            language
+        )
+
+        content = self.normalize_content(
+            content
+        )
+
+        if not content.strip():
+
+            raise ChatServiceError(
+                code=ChatErrorCode.EMPTY_MESSAGE,
+                message="Code snippet cannot be empty.",
+            )
+
+        try:
+
+            byte_count = len(
+                content.encode("utf-8")
+            )
+
+        except UnicodeEncodeError as exc:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_CODE_SNIPPET,
+                message="Code contains invalid Unicode.",
+            ) from exc
+
+        if len(content) > CHAT_MAX_CODE_LENGTH:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.CODE_SNIPPET_TOO_LARGE,
+                message=(
+                    f"Code cannot exceed "
+                    f"{CHAT_MAX_CODE_LENGTH} characters."
+                ),
+            )
+
+        if byte_count > CHAT_MAX_CODE_SIZE_BYTES:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.CODE_SNIPPET_TOO_LARGE,
+                message="Code exceeds the maximum byte size.",
+            )
+
+        if content.count("\n") + 1 > CHAT_MAX_CODE_LINES:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.CODE_SNIPPET_TOO_LARGE,
+                message=(
+                    f"Code cannot exceed "
+                    f"{CHAT_MAX_CODE_LINES} lines."
+                ),
+            )
+
+        try:
+
+            return validate_message_content(
+                content=content,
+                message_type=ChatMessageType.CODE,
+                programming_language=language,
+            )
+
+        except ValueError as exc:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_CODE_SNIPPET,
+                message="Invalid code snippet content.",
+            ) from exc
+
+    # ======================================
+    # Create Code Message Request
+    # ======================================
+
+    def create_message_request(
+        self,
+        *,
+        client_message_id: UUID,
+        content: str,
+        language: str | ChatProgrammingLanguage,
+    ) -> ChatMessageSendRequest:
+
+        language = self.normalize_language(
+            language
+        )
+
+        content = self.validate_snippet(
+            content=content,
+            language=language,
+        )
+
+        return ChatMessageSendRequest(
+            client_message_id=client_message_id,
+            message_type=ChatMessageType.CODE,
+            content=content,
+            programming_language=language,
+        )
+
+    # ======================================
+    # Get Language Configuration
+    # ======================================
+
+    def get_language_config(
+        self,
+        language: str | ChatProgrammingLanguage,
+    ) -> dict[str, str]:
+
+        language = self.normalize_language(
+            language
+        )
+
+        return dict(
+            self.LANGUAGE_CONFIG[language]
+        )
+
+    # ======================================
+    # Get Snippet Metadata
+    # ======================================
+
+    def get_metadata(
+        self,
+        *,
+        content: str,
+        language: str | ChatProgrammingLanguage,
+    ) -> CodeSnippetMetadata:
+
+        language = self.normalize_language(
+            language
+        )
+
+        content = self.validate_snippet(
+            content=content,
+            language=language,
+        )
+
+        config = self.get_language_config(
+            language
+        )
+
+        line_count = content.count("\n") + 1
+
+        return CodeSnippetMetadata(
+            language=language,
+            filename=config["filename"],
+            character_count=len(content),
+            byte_count=len(content.encode("utf-8")),
+            line_count=line_count,
+            is_multiline=line_count > 1,
+        )
+
+    # ======================================
+    # Get Persisted Message Metadata
+    # ======================================
+
+    def get_message_metadata(
+        self,
+        message: ChatMessageResponse,
+    ) -> CodeSnippetMetadata:
+
+        if (
+            message.message_type != ChatMessageType.CODE
+            or message.programming_language is None
+        ):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_CODE_SNIPPET,
+                message="The message is not a code snippet.",
+            )
+
+        return self.get_metadata(
+            content=message.content,
+            language=message.programming_language,
+        )
+
+    # ======================================
+    # Get Supported Languages
+    # ======================================
+
+    def get_supported_languages(
+        self,
+    ) -> list[dict[str, str]]:
+
+        return [
+
+            {
+                "id": language.value,
+                **config,
+            }
+
+            for language, config
+            in self.LANGUAGE_CONFIG.items()
+        ]
+
+    # ======================================
+    # Get Code Snippet Limits
+    # ======================================
+
+    @staticmethod
+    def get_limits() -> dict[str, int | bool]:
+
+        return {
+            "enabled": CHAT_CODE_SNIPPETS_ENABLED,
+            "max_characters": CHAT_MAX_CODE_LENGTH,
+            "max_bytes": CHAT_MAX_CODE_SIZE_BYTES,
+            "max_lines": CHAT_MAX_CODE_LINES,
+        }
+
+
+# ==========================================
+# Code Snippet Service Singleton
+# ==========================================
+
+code_snippet_service = CodeSnippetService()
+
+========== D:\mentor-student-platform\backend\app\chat\system.py ==========
+
+
+import logging
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from app.chat.constants import (
+    ChatErrorCode,
+    ChatSystemEventType,
+    CHAT_ENABLED,
+    CHAT_SYSTEM_MESSAGES_ENABLED,
+)
+
+from app.chat.schemas import (
+    ChatSystemMessageRequest,
+    ChatMessageResponse,
+)
+
+from app.chat.service import (
+    ChatServiceError,
+    chat_service,
+)
+
+from app.chat.delivery import (
+    chat_delivery_service,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# System Message Result
+# ==========================================
+
+@dataclass(frozen=True, slots=True)
+class ChatSystemMessageResult:
+
+    message: ChatMessageResponse
+
+    duplicate: bool = False
+
+    queued_count: int = 0
+
+    delivery_failed: bool = False
+
+
+# ==========================================
+# Chat System Message Service
+# ==========================================
+
+class ChatSystemMessageService:
+
+    # ======================================
+    # Session Lifecycle Message Configuration
+    # ======================================
+
+    SESSION_MESSAGES = {
+
+        ChatSystemEventType.SESSION_STARTED:
+            "The session has started.",
+
+        ChatSystemEventType.SESSION_COMPLETED:
+            "The session has been completed.",
+
+        ChatSystemEventType.SESSION_CANCELLED:
+            "The session has been cancelled.",
+
+        ChatSystemEventType.SESSION_EXPIRED:
+            "The session has expired.",
+    }
+
+    PARTICIPANT_ROLES = {
+        "mentor": "Mentor",
+        "student": "Student",
+    }
+
+    # ======================================
+    # Check Feature Availability
+    # ======================================
+
+    @staticmethod
+    def is_enabled() -> bool:
+
+        return (
+            CHAT_ENABLED
+            and CHAT_SYSTEM_MESSAGES_ENABLED
+        )
+
+    # ======================================
+    # Validate Participant Role
+    # ======================================
+
+    def get_role_name(
+        self,
+        role: str,
+    ) -> str:
+
+        role_name = self.PARTICIPANT_ROLES.get(
+            role
+        )
+
+        if role_name is None:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_SYSTEM_EVENT,
+                message="Invalid system event participant role.",
+            )
+
+        return role_name
+
+    # ======================================
+    # Build Session Event Key
+    # ======================================
+
+    @staticmethod
+    def build_session_event_key(
+        event_type: ChatSystemEventType,
+    ) -> str:
+
+        return f"session:{event_type.value}"
+
+    # ======================================
+    # Build Participant Event Key
+    # ======================================
+
+    @staticmethod
+    def build_participant_event_key(
+        *,
+        event_type: ChatSystemEventType,
+        user_id: UUID,
+        connection_id: UUID,
+    ) -> str:
+
+        return (
+            f"participant:{event_type.value}:"
+            f"{user_id}:{connection_id}"
+        )
+
+    # ======================================
+    # Build Time Warning Event Key
+    # ======================================
+
+    @staticmethod
+    def build_warning_event_key(
+        remaining_seconds: int,
+    ) -> str:
+
+        return (
+            f"session:time_warning:"
+            f"{remaining_seconds}"
+        )
+
+    # ======================================
+    # Format Remaining Session Time
+    # ======================================
+
+    @staticmethod
+    def format_remaining_time(
+        remaining_seconds: int,
+    ) -> str:
+
+        if (
+            isinstance(remaining_seconds, bool)
+            or not isinstance(remaining_seconds, int)
+            or remaining_seconds <= 0
+        ):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_SYSTEM_EVENT,
+                message="Remaining time must be a positive integer.",
+            )
+
+        minutes, seconds = divmod(
+            remaining_seconds,
+            60,
+        )
+
+        parts = []
+
+        if minutes:
+
+            unit = (
+                "minute"
+                if minutes == 1
+                else "minutes"
+            )
+
+            parts.append(
+                f"{minutes} {unit}"
+            )
+
+        if seconds:
+
+            unit = (
+                "second"
+                if seconds == 1
+                else "seconds"
+            )
+
+            parts.append(
+                f"{seconds} {unit}"
+            )
+
+        return " and ".join(parts)
+
+    # ======================================
+    # Persist and Deliver System Message
+    # ======================================
+
+    async def publish(
+        self,
+        *,
+        session_id: UUID,
+        event_type: ChatSystemEventType,
+        event_key: str,
+        content: str,
+        broadcast: bool = True,
+    ) -> ChatSystemMessageResult | None:
+
+        if not self.is_enabled():
+
+            return None
+
+        payload = ChatSystemMessageRequest(
+            session_id=session_id,
+            system_event_type=event_type,
+            system_event_key=event_key,
+            content=content,
+        )
+
+        # Persist the system message before attempting
+        # any real-time WebSocket delivery.
+
+        persistence = (
+            await chat_service.create_system_message(
+                payload=payload,
+            )
+        )
+
+        # Repeated lifecycle notifications must not
+        # create or broadcast duplicate system messages.
+
+        if persistence.duplicate:
+
+            return ChatSystemMessageResult(
+                message=persistence.message,
+                duplicate=True,
+            )
+
+        if not broadcast:
+
+            return ChatSystemMessageResult(
+                message=persistence.message,
+                duplicate=False,
+            )
+
+        try:
+
+            delivery = (
+                await chat_delivery_service
+                .deliver_system_message(
+                    persistence=persistence,
+                )
+            )
+
+            return ChatSystemMessageResult(
+                message=delivery.message,
+                duplicate=delivery.duplicate,
+                queued_count=delivery.queued_count,
+                delivery_failed=delivery.delivery_failed,
+            )
+
+        except Exception as exc:
+
+            # Delivery failure must not invalidate
+            # an already committed database message.
+
+            logger.warning(
+                "System chat message delivery failed: %s",
+                type(exc).__name__,
+            )
+
+            return ChatSystemMessageResult(
+                message=persistence.message,
+                duplicate=False,
+                delivery_failed=True,
+            )
+
+    # ======================================
+    # Publish Session Lifecycle Event
+    # ======================================
+
+    async def publish_session_event(
+        self,
+        *,
+        session_id: UUID,
+        event_type: ChatSystemEventType,
+        broadcast: bool = True,
+    ) -> ChatSystemMessageResult | None:
+
+        content = self.SESSION_MESSAGES.get(
+            event_type
+        )
+
+        if content is None:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_SYSTEM_EVENT,
+                message="Unsupported session lifecycle event.",
+            )
+
+        event_key = self.build_session_event_key(
+            event_type
+        )
+
+        return await self.publish(
+            session_id=session_id,
+            event_type=event_type,
+            event_key=event_key,
+            content=content,
+            broadcast=broadcast,
+        )
+
+    # ======================================
+    # Session Started
+    # ======================================
+
+    async def session_started(
+        self,
+        *,
+        session_id: UUID,
+    ) -> ChatSystemMessageResult | None:
+
+        return await self.publish_session_event(
+            session_id=session_id,
+            event_type=(
+                ChatSystemEventType.SESSION_STARTED
+            ),
+        )
+
+    # ======================================
+    # Session Completed
+    # ======================================
+
+    async def session_completed(
+        self,
+        *,
+        session_id: UUID,
+    ) -> ChatSystemMessageResult | None:
+
+        return await self.publish_session_event(
+            session_id=session_id,
+            event_type=(
+                ChatSystemEventType.SESSION_COMPLETED
+            ),
+            broadcast=False,
+        )
+
+    # ======================================
+    # Session Cancelled
+    # ======================================
+
+    async def session_cancelled(
+        self,
+        *,
+        session_id: UUID,
+    ) -> ChatSystemMessageResult | None:
+
+        return await self.publish_session_event(
+            session_id=session_id,
+            event_type=(
+                ChatSystemEventType.SESSION_CANCELLED
+            ),
+            broadcast=False,
+        )
+
+    # ======================================
+    # Session Expired
+    # ======================================
+
+    async def session_expired(
+        self,
+        *,
+        session_id: UUID,
+    ) -> ChatSystemMessageResult | None:
+
+        return await self.publish_session_event(
+            session_id=session_id,
+            event_type=(
+                ChatSystemEventType.SESSION_EXPIRED
+            ),
+            broadcast=False,
+        )
+
+    # ======================================
+    # Participant Joined
+    # ======================================
+
+    async def participant_joined(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+        role: str,
+    ) -> ChatSystemMessageResult | None:
+
+        role_name = self.get_role_name(
+            role
+        )
+
+        event_type = (
+            ChatSystemEventType.PARTICIPANT_JOINED
+        )
+
+        event_key = (
+            self.build_participant_event_key(
+                event_type=event_type,
+                user_id=user_id,
+                connection_id=connection_id,
+            )
+        )
+
+        return await self.publish(
+            session_id=session_id,
+            event_type=event_type,
+            event_key=event_key,
+            content=(
+                f"{role_name} has joined the session."
+            ),
+        )
+
+    # ======================================
+    # Participant Left
+    # ======================================
+
+    async def participant_left(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+        role: str,
+    ) -> ChatSystemMessageResult | None:
+
+        role_name = self.get_role_name(
+            role
+        )
+
+        event_type = (
+            ChatSystemEventType.PARTICIPANT_LEFT
+        )
+
+        event_key = (
+            self.build_participant_event_key(
+                event_type=event_type,
+                user_id=user_id,
+                connection_id=connection_id,
+            )
+        )
+
+        return await self.publish(
+            session_id=session_id,
+            event_type=event_type,
+            event_key=event_key,
+            content=(
+                f"{role_name} has left the session."
+            ),
+        )
+
+    # ======================================
+    # Session Time Warning
+    # ======================================
+
+    async def session_time_warning(
+        self,
+        *,
+        session_id: UUID,
+        remaining_seconds: int,
+    ) -> ChatSystemMessageResult | None:
+
+        remaining_time = (
+            self.format_remaining_time(
+                remaining_seconds
+            )
+        )
+
+        event_key = self.build_warning_event_key(
+            remaining_seconds
+        )
+
+        return await self.publish(
+            session_id=session_id,
+            event_type=(
+                ChatSystemEventType.SESSION_TIME_WARNING
+            ),
+            event_key=event_key,
+            content=(
+                f"{remaining_time} remaining "
+                f"in this session."
+            ),
+        )
+
+
+# ==========================================
+# System Message Service Singleton
+# ==========================================
+
+chat_system_message_service = (
+    ChatSystemMessageService()
+)
+
+========== D:\mentor-student-platform\backend\app\chat\typing.py ==========
+
+import asyncio
+import math
+
+from collections import deque
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from time import monotonic
+from uuid import UUID
+
+from app.chat.constants import (
+    ChatErrorCode,
+    CHAT_ENABLED,
+    CHAT_TYPING_INDICATORS_ENABLED,
+    CHAT_TYPING_TIMEOUT_SECONDS,
+    CHAT_MAX_TYPING_EVENTS_PER_SECOND,
+    CHAT_MAX_PARTICIPANTS,
+)
+
+from app.chat.schemas import (
+    ChatTypingResponse,
+    ChatTypingStateResponse,
+)
+
+from app.chat.service import ChatServiceError
+
+
+# ==========================================
+# Internal Typing Entry
+# ==========================================
+
+@dataclass(slots=True)
+class TypingEntry:
+
+    connection_id: UUID
+
+    state: ChatTypingResponse
+
+    expires_at_monotonic: float
+
+
+# ==========================================
+# Typing Rate Limit Entry
+# ==========================================
+
+@dataclass(slots=True)
+class TypingRateLimitEntry:
+
+    connection_id: UUID
+
+    timestamps: deque[float]
+
+
+# ==========================================
+# Chat Typing Service
+# ==========================================
+
+class ChatTypingService:
+
+    def __init__(self) -> None:
+
+        self._rooms: dict[
+            UUID,
+            dict[UUID, TypingEntry],
+        ] = {}
+
+        self._rate_limits: dict[
+            tuple[UUID, UUID],
+            TypingRateLimitEntry,
+        ] = {}
+
+        self._lock = asyncio.Lock()
+
+    @staticmethod
+    async def _is_current_owner(
+        session_id: UUID, user_id: UUID, connection_id: UUID
+    ) -> bool:
+        from app.websocket.manager import websocket_manager
+
+        connection = await websocket_manager.get_connection(
+            session_id=session_id, user_id=user_id
+        )
+        return (
+            connection is not None
+            and connection.connection_id == connection_id
+            and connection.is_connected
+            and not connection.is_token_expired
+            and connection.session_access.permissions.can_chat
+            and datetime.now(timezone.utc) < connection.session_access.scheduled_end
+            and await websocket_manager.is_current_connection(connection)
+        )
+
+    async def _require_current_owner(
+        self, session_id: UUID, user_id: UUID, connection_id: UUID
+    ) -> None:
+        if not await self._is_current_owner(session_id, user_id, connection_id):
+            raise ChatServiceError(
+                code=ChatErrorCode.PERMISSION_DENIED,
+                message="Typing connection is no longer authorized.",
+                recoverable=False,
+            )
+
+    # ======================================
+    # Current UTC Time
+    # ======================================
+
+    @staticmethod
+    def get_current_time() -> datetime:
+
+        return datetime.now(timezone.utc)
+
+    # ======================================
+    # Check Feature Availability
+    # ======================================
+
+    @staticmethod
+    def ensure_enabled() -> None:
+
+        if not CHAT_ENABLED:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.CHAT_DISABLED,
+                message="Chat is currently disabled.",
+            )
+
+        if not CHAT_TYPING_INDICATORS_ENABLED:
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_TYPING_EVENT,
+                message="Typing indicators are disabled.",
+            )
+
+    # ======================================
+    # Validate Participant Information
+    # ======================================
+
+    @staticmethod
+    def validate_participant(
+        full_name: str,
+        role: str,
+    ) -> None:
+
+        if role not in ("mentor", "student"):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.PERMISSION_DENIED,
+                message="Invalid participant role.",
+            )
+
+        if (
+            not full_name.strip()
+            or len(full_name) > 255
+        ):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_TYPING_EVENT,
+                message="Invalid participant name.",
+            )
+
+    # ======================================
+    # Enforce Typing Event Rate Limit
+    # ======================================
+
+    def _enforce_rate_limit(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+        now: float,
+    ) -> None:
+
+        key = (session_id, user_id)
+
+        entry = self._rate_limits.get(key)
+
+        if entry is None:
+
+            entry = TypingRateLimitEntry(
+                connection_id=connection_id,
+                timestamps=deque(),
+            )
+
+            self._rate_limits[key] = entry
+
+        elif entry.connection_id != connection_id:
+
+            # Preserve the user's existing rate limit
+            # when a WebSocket connection is replaced.
+
+            entry.connection_id = connection_id
+
+        timestamps = entry.timestamps
+
+        cutoff = now - 1.0
+
+        while timestamps and timestamps[0] <= cutoff:
+
+            timestamps.popleft()
+
+        if (
+            len(timestamps)
+            >= CHAT_MAX_TYPING_EVENTS_PER_SECOND
+        ):
+
+            retry_after = max(
+                1,
+                math.ceil(
+                    timestamps[0] + 1.0 - now
+                ),
+            )
+
+            raise ChatServiceError(
+                code=ChatErrorCode.RATE_LIMIT_EXCEEDED,
+                message="Too many typing events.",
+                retry_after_seconds=retry_after,
+            )
+
+        timestamps.append(now)
+
+    # ======================================
+    # Build Inactive Typing State
+    # ======================================
+
+    def _build_inactive_state(
+        self,
+        state: ChatTypingResponse,
+    ) -> ChatTypingResponse:
+
+        return ChatTypingResponse(
+            session_id=state.session_id,
+            user_id=state.user_id,
+            full_name=state.full_name,
+            role=state.role,
+            is_typing=False,
+            expires_at=None,
+            updated_at=self.get_current_time(),
+        )
+
+    # ======================================
+    # Start or Refresh Typing State
+    # ======================================
+
+    async def start_typing(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+        full_name: str,
+        role: str,
+    ) -> ChatTypingResponse:
+
+        self.ensure_enabled()
+
+        self.validate_participant(
+            full_name=full_name,
+            role=role,
+        )
+
+        async with self._lock:
+
+            await self._require_current_owner(session_id, user_id, connection_id)
+            now = self.get_current_time()
+
+            current_monotonic = monotonic()
+
+            room = self._rooms.get(session_id)
+
+            if room is None:
+
+                room = {}
+
+            existing = room.get(user_id)
+
+            if (
+                existing is None
+                and len(room) >= CHAT_MAX_PARTICIPANTS
+            ):
+
+                raise ChatServiceError(
+                    code=ChatErrorCode.PERMISSION_DENIED,
+                    message="Typing room capacity exceeded.",
+                )
+
+            self._enforce_rate_limit(
+                session_id=session_id,
+                user_id=user_id,
+                connection_id=connection_id,
+                now=current_monotonic,
+            )
+
+            expires_at = now + timedelta(
+                seconds=CHAT_TYPING_TIMEOUT_SECONDS
+            )
+
+            state = ChatTypingResponse(
+                session_id=session_id,
+                user_id=user_id,
+                full_name=full_name,
+                role=role,
+                is_typing=True,
+                expires_at=expires_at,
+                updated_at=now,
+            )
+
+            room[user_id] = TypingEntry(
+                connection_id=connection_id,
+                state=state,
+                expires_at_monotonic=(
+                    current_monotonic
+                    + CHAT_TYPING_TIMEOUT_SECONDS
+                ),
+            )
+
+            self._rooms[session_id] = room
+
+            return state.model_copy(deep=True)
+
+    # ======================================
+    # Stop Typing State
+    # ======================================
+
+    async def stop_typing(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+        enforce_rate_limit: bool = True,
+    ) -> ChatTypingResponse | None:
+
+        async with self._lock:
+
+            if enforce_rate_limit:
+                self.ensure_enabled()
+                await self._require_current_owner(session_id, user_id, connection_id)
+
+            if enforce_rate_limit:
+
+                self._enforce_rate_limit(
+                    session_id=session_id,
+                    user_id=user_id,
+                    connection_id=connection_id,
+                    now=monotonic(),
+                )
+
+            room = self._rooms.get(session_id)
+
+            if room is None:
+
+                return None
+
+            entry = room.get(user_id)
+
+            if entry is None:
+
+                return None
+
+            # An old connection must not clear the
+            # typing state of a replacement connection.
+
+            if entry.connection_id != connection_id:
+
+                return None
+
+            state = self._build_inactive_state(
+                entry.state
+            )
+
+            room.pop(user_id, None)
+
+            if not room:
+
+                self._rooms.pop(session_id, None)
+
+            return state
+
+    # ======================================
+    # Update Typing State
+    # ======================================
+
+    async def update_typing(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+        full_name: str,
+        role: str,
+        is_typing: bool,
+    ) -> ChatTypingResponse | None:
+
+        self.ensure_enabled()
+
+        if not isinstance(is_typing, bool):
+
+            raise ChatServiceError(
+                code=ChatErrorCode.INVALID_TYPING_EVENT,
+                message="Invalid typing state.",
+            )
+
+        if is_typing:
+
+            return await self.start_typing(
+                session_id=session_id,
+                user_id=user_id,
+                connection_id=connection_id,
+                full_name=full_name,
+                role=role,
+            )
+
+        return await self.stop_typing(
+            session_id=session_id,
+            user_id=user_id,
+            connection_id=connection_id,
+        )
+
+    # ======================================
+    # Get Participant Typing State
+    # ======================================
+
+    async def get_participant_state(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+    ) -> ChatTypingResponse | None:
+
+        async with self._lock:
+
+            room = self._rooms.get(session_id)
+
+            if room is None:
+
+                return None
+
+            entry = room.get(user_id)
+
+            if entry is None:
+
+                return None
+
+            if (
+                entry.expires_at_monotonic
+                <= monotonic()
+            ):
+
+                return None
+
+            if not await self._is_current_owner(session_id, user_id, entry.connection_id):
+                return None
+
+            return entry.state.model_copy(
+                deep=True
+            )
+
+    # ======================================
+    # Get Current Session Typing States
+    # ======================================
+
+    async def get_session_state(
+        self,
+        *,
+        session_id: UUID,
+        exclude_user_id: UUID | None = None,
+    ) -> ChatTypingStateResponse:
+
+        async with self._lock:
+
+            room = self._rooms.get(
+                session_id,
+                {},
+            )
+
+            now = monotonic()
+
+            participants = [
+
+                entry.state.model_copy(deep=True)
+
+                for user_id, entry in room.items()
+
+                if user_id != exclude_user_id
+
+                and entry.expires_at_monotonic > now
+                and await self._is_current_owner(session_id, user_id, entry.connection_id)
+                and entry.expires_at_monotonic > monotonic()
+            ]
+
+            return ChatTypingStateResponse(
+                session_id=session_id,
+                participants=participants,
+                timeout_seconds=(
+                    CHAT_TYPING_TIMEOUT_SECONDS
+                ),
+                server_time=self.get_current_time(),
+            )
+
+    # ======================================
+    # Check Whether Participant Is Typing
+    # ======================================
+
+    async def is_typing(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+    ) -> bool:
+
+        state = await self.get_participant_state(
+            session_id=session_id,
+            user_id=user_id,
+        )
+
+        return (
+            state is not None
+            and state.is_typing
+        )
+
+    # ======================================
+    # Clear Typing After Sending Message
+    # ======================================
+
+    async def clear_after_message(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+    ) -> ChatTypingResponse | None:
+
+        return await self.stop_typing(
+            session_id=session_id,
+            user_id=user_id,
+            connection_id=connection_id,
+            enforce_rate_limit=False,
+        )
+
+    # ======================================
+    # Remove Disconnected Participant
+    # ======================================
+
+    async def remove_participant(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        connection_id: UUID,
+    ) -> ChatTypingResponse | None:
+
+        return await self.stop_typing(
+            session_id=session_id,
+            user_id=user_id,
+            connection_id=connection_id,
+            enforce_rate_limit=False,
+        )
+
+    # ======================================
+    # Cleanup Expired Typing States
+    # ======================================
+
+    async def cleanup_expired(
+        self,
+    ) -> list[ChatTypingResponse]:
+
+        expired_states: list[
+            ChatTypingResponse
+        ] = []
+
+        async with self._lock:
+
+            now = monotonic()
+
+            for session_id, room in list(
+                self._rooms.items()
+            ):
+
+                for user_id, entry in list(
+                    room.items()
+                ):
+
+                    if (
+                        entry.expires_at_monotonic
+                        > now
+                        and await self._is_current_owner(session_id, user_id, entry.connection_id)
+                    ):
+
+                        continue
+
+                    expired_states.append(
+                        self._build_inactive_state(
+                            entry.state
+                        )
+                    )
+
+                    room.pop(user_id, None)
+
+                if not room:
+
+                    self._rooms.pop(
+                        session_id,
+                        None,
+                    )
+
+            # Remove unused rate limit entries.
+
+            cutoff = now - 1.0
+
+            for key, entry in list(
+                self._rate_limits.items()
+            ):
+
+                timestamps = entry.timestamps
+
+                while (
+                    timestamps
+                    and timestamps[0] <= cutoff
+                ):
+
+                    timestamps.popleft()
+
+                if not timestamps:
+
+                    self._rate_limits.pop(
+                        key,
+                        None,
+                    )
+
+        return expired_states
+
+    # ======================================
+    # Clear Session Typing State
+    # ======================================
+
+    async def clear_session(
+        self,
+        session_id: UUID,
+    ) -> list[ChatTypingResponse]:
+
+        async with self._lock:
+
+            room = self._rooms.pop(
+                session_id,
+                {},
+            )
+
+            states = [
+
+                self._build_inactive_state(
+                    entry.state
+                )
+
+                for entry in room.values()
+            ]
+
+            for key in list(
+                self._rate_limits
+            ):
+
+                if key[0] == session_id:
+
+                    self._rate_limits.pop(
+                        key,
+                        None,
+                    )
+
+            return states
+
+    # ======================================
+    # Clear All Typing States
+    # ======================================
+
+    async def clear_all(self) -> None:
+
+        async with self._lock:
+
+            self._rooms.clear()
+
+            self._rate_limits.clear()
+
+    # ======================================
+    # Get Internal Service Statistics
+    # ======================================
+
+    async def get_statistics(
+        self,
+    ) -> dict[str, int]:
+
+        async with self._lock:
+
+            now = monotonic()
+
+            active_rooms = 0
+
+            active_participants = 0
+
+            for room in self._rooms.values():
+
+                active_count = sum(
+
+                    1
+
+                    for entry in room.values()
+
+                    if entry.expires_at_monotonic > now
+                )
+
+                if active_count:
+
+                    active_rooms += 1
+
+                    active_participants += active_count
+
+            return {
+                "active_rooms": active_rooms,
+                "typing_participants": active_participants,
+                "rate_limit_entries": len(
+                    self._rate_limits
+                ),
+            }
+
+
+# ==========================================
+# Chat Typing Service Singleton
+# ==========================================
+
+chat_typing_service = ChatTypingService()
+
+========== D:\mentor-student-platform\backend\app\chat\__init__.py ==========
+
+
+========== D:\mentor-student-platform\backend\app\models\chat_message.py ==========
+
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+
+from sqlalchemy.orm import (
+    Mapped,
+    mapped_column,
+    relationship,
+)
+
+from app.db.base import Base
+
+from app.chat.constants import (
+    ChatMessageType,
+    ChatMessageSource,
+    ChatProgrammingLanguage,
+    ChatSystemEventType,
+    CHAT_MAX_MESSAGE_LENGTH,
+    CHAT_MAX_MESSAGE_SIZE_BYTES,
+    CHAT_MAX_CODE_LENGTH,
+    CHAT_MAX_CODE_SIZE_BYTES,
+    CHAT_MAX_CODE_LINES,
+    CHAT_MAX_SYSTEM_MESSAGE_LENGTH,
+)
+
+
+# ==========================================
+# Chat Message Database Model
+# ==========================================
+
+class ChatMessage(Base):
+
+    __tablename__ = "chat_messages"
+
+    __table_args__ = (
+
+        # ======================================
+        # Message Sequence Uniqueness
+        # ======================================
+
+        UniqueConstraint(
+            "session_id",
+            "sequence",
+            name="uq_chat_messages_session_sequence",
+        ),
+
+        # ======================================
+        # Client Message Duplicate Prevention
+        # ======================================
+
+        UniqueConstraint(
+            "session_id",
+            "sender_id",
+            "client_message_id",
+            name="uq_chat_messages_client_message",
+        ),
+
+        # ======================================
+        # System Message Duplicate Prevention
+        # ======================================
+
+        UniqueConstraint(
+            "session_id",
+            "system_event_key",
+            name="uq_chat_messages_system_event",
+        ),
+
+        # ======================================
+        # Message Type Validation
+        # ======================================
+
+        CheckConstraint(
+            "message_type IN ('text', 'code', 'system')",
+            name="ck_chat_messages_type",
+        ),
+
+        # ======================================
+        # Message Source Validation
+        # ======================================
+
+        CheckConstraint(
+            "source IN ('client', 'server')",
+            name="ck_chat_messages_source",
+        ),
+
+        # ======================================
+        # Message Sequence Validation
+        # ======================================
+
+        CheckConstraint(
+            "sequence >= 1",
+            name="ck_chat_messages_sequence",
+        ),
+
+        # ======================================
+        # Non-Empty Message Validation
+        # ======================================
+
+        CheckConstraint(
+            "content ~ '[^[:space:]]'",
+            name="ck_chat_messages_content_not_empty",
+        ),
+
+        # ======================================
+        # Text Message Length Validation
+        # ======================================
+
+        CheckConstraint(
+            f"message_type != 'text' OR "
+            f"char_length(content) <= "
+            f"{CHAT_MAX_MESSAGE_LENGTH}",
+            name="ck_chat_messages_text_length",
+        ),
+
+        # ======================================
+        # Text Message Byte Size Validation
+        # ======================================
+
+        CheckConstraint(
+            f"message_type != 'text' OR "
+            f"octet_length(content) <= "
+            f"{CHAT_MAX_MESSAGE_SIZE_BYTES}",
+            name="ck_chat_messages_text_size",
+        ),
+
+        # ======================================
+        # Code Snippet Length Validation
+        # ======================================
+
+        CheckConstraint(
+            f"message_type != 'code' OR "
+            f"char_length(content) <= "
+            f"{CHAT_MAX_CODE_LENGTH}",
+            name="ck_chat_messages_code_length",
+        ),
+
+        # ======================================
+        # Code Snippet Byte Size Validation
+        # ======================================
+
+        CheckConstraint(
+            f"message_type != 'code' OR "
+            f"octet_length(content) <= "
+            f"{CHAT_MAX_CODE_SIZE_BYTES}",
+            name="ck_chat_messages_code_size",
+        ),
+
+        # ======================================
+        # Code Snippet Line Count Validation
+        # ======================================
+
+        CheckConstraint(
+            "message_type != 'code' OR "
+            "("
+            "char_length(content) - "
+            "char_length(replace(content, chr(10), '')) + 1"
+            f") <= {CHAT_MAX_CODE_LINES}",
+            name="ck_chat_messages_code_lines",
+        ),
+
+        # ======================================
+        # System Message Length Validation
+        # ======================================
+
+        CheckConstraint(
+            f"message_type != 'system' OR "
+            f"char_length(content) <= "
+            f"{CHAT_MAX_SYSTEM_MESSAGE_LENGTH}",
+            name="ck_chat_messages_system_length",
+        ),
+
+        # ======================================
+        # Programming Language Validation
+        # ======================================
+
+        CheckConstraint(
+            "("
+            "message_type = 'code' "
+            "AND programming_language IS NOT NULL "
+            "AND programming_language IN "
+            "('python', 'javascript')"
+            ") OR ("
+            "message_type != 'code' "
+            "AND programming_language IS NULL"
+            ")",
+            name="ck_chat_messages_language",
+        ),
+
+        # ======================================
+        # Client and Server Message Validation
+        # ======================================
+
+        CheckConstraint(
+            "("
+            "source = 'client' "
+            "AND message_type IN ('text', 'code') "
+            "AND sender_id IS NOT NULL "
+            "AND client_message_id IS NOT NULL "
+            "AND sender_name IS NOT NULL "
+            "AND sender_role IS NOT NULL "
+            "AND system_event_type IS NULL "
+            "AND system_event_key IS NULL"
+            ") OR ("
+            "source = 'server' "
+            "AND message_type = 'system' "
+            "AND sender_id IS NULL "
+            "AND client_message_id IS NULL "
+            "AND sender_name IS NULL "
+            "AND sender_role IS NULL "
+            "AND system_event_type IS NOT NULL "
+            "AND system_event_key IS NOT NULL"
+            ")",
+            name="ck_chat_messages_source_fields",
+        ),
+
+        # ======================================
+        # Sender Role Validation
+        # ======================================
+
+        CheckConstraint(
+            "sender_role IS NULL OR "
+            "sender_role IN ('mentor', 'student')",
+            name="ck_chat_messages_sender_role",
+        ),
+
+        # ======================================
+        # Sender Name Validation
+        # ======================================
+
+        CheckConstraint(
+            "sender_name IS NULL OR "
+            "char_length(trim(sender_name)) > 0",
+            name="ck_chat_messages_sender_name",
+        ),
+
+        # ======================================
+        # System Event Type Validation
+        # ======================================
+
+        CheckConstraint(
+            "system_event_type IS NULL OR "
+            "system_event_type IN ("
+            "'session_started', "
+            "'session_completed', "
+            "'session_cancelled', "
+            "'session_expired', "
+            "'participant_joined', "
+            "'participant_left', "
+            "'session_time_warning'"
+            ")",
+            name="ck_chat_messages_system_event_type",
+        ),
+
+        # ======================================
+        # System Event Key Validation
+        # ======================================
+
+        CheckConstraint(
+            "system_event_key IS NULL OR "
+            "char_length(trim(system_event_key)) > 0",
+            name="ck_chat_messages_system_event_key",
+        ),
+
+        # ======================================
+        # Message History Indexes
+        # ======================================
+
+        Index(
+            "ix_chat_messages_session_created_at",
+            "session_id",
+            "created_at",
+        ),
+
+        Index(
+            "ix_chat_messages_session_type_sequence",
+            "session_id",
+            "message_type",
+            "sequence",
+        ),
+
+        Index(
+            "ix_chat_messages_sender_id",
+            "sender_id",
+        ),
+    )
+
+    # ======================================
+    # Primary Key
+    # ======================================
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+
+    # ======================================
+    # Session Relationship
+    # ======================================
+
+    session_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey(
+            "sessions.id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+    )
+
+    # ======================================
+    # Sender Relationship
+    # ======================================
+
+    sender_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey(
+            "users.id",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    )
+
+    # ======================================
+    # Sender Information
+    # ======================================
+
+    sender_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    sender_role: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+
+    # ======================================
+    # Client Message Identification
+    # ======================================
+
+    client_message_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        nullable=True,
+    )
+
+    # ======================================
+    # Message Sequence
+    # ======================================
+
+    sequence: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+    )
+
+    # ======================================
+    # Message Information
+    # ======================================
+
+    message_type: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+    )
+
+    source: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+    )
+
+    # ======================================
+    # Message Content
+    # ======================================
+
+    content: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    # ======================================
+    # Code Snippet Information
+    # ======================================
+
+    programming_language: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+
+    # ======================================
+    # System Message Information
+    # ======================================
+
+    system_event_type: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+
+    system_event_key: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    # ======================================
+    # Message Timestamp
+    # ======================================
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    # ======================================
+    # ORM Relationships
+    # ======================================
+
+    session = relationship(
+        "Session",
+        foreign_keys=[session_id],
+        lazy="raise",
+    )
+
+    sender = relationship(
+        "User",
+        foreign_keys=[sender_id],
+        lazy="raise",
+    )
+
+    # ======================================
+    # Message Type Properties
+    # ======================================
+
+    @property
+    def is_text(self) -> bool:
+
+        return (
+            self.message_type
+            == ChatMessageType.TEXT.value
+        )
+
+    @property
+    def is_code(self) -> bool:
+
+        return (
+            self.message_type
+            == ChatMessageType.CODE.value
+        )
+
+    @property
+    def is_system(self) -> bool:
+
+        return (
+            self.message_type
+            == ChatMessageType.SYSTEM.value
+        )
+
+    # ======================================
+    # Message Source Properties
+    # ======================================
+
+    @property
+    def is_client_message(self) -> bool:
+
+        return (
+            self.source
+            == ChatMessageSource.CLIENT.value
+        )
+
+    @property
+    def is_server_message(self) -> bool:
+
+        return (
+            self.source
+            == ChatMessageSource.SERVER.value
+        )
+
+    # ======================================
+    # Programming Language Properties
+    # ======================================
+
+    @property
+    def is_python(self) -> bool:
+
+        return (
+            self.is_code
+            and self.programming_language
+            == ChatProgrammingLanguage.PYTHON.value
+        )
+
+    @property
+    def is_javascript(self) -> bool:
+
+        return (
+            self.is_code
+            and self.programming_language
+            == ChatProgrammingLanguage.JAVASCRIPT.value
+        )
+
+    # ======================================
+    # Sender Properties
+    # ======================================
+
+    @property
+    def is_mentor_message(self) -> bool:
+
+        return self.sender_role == "mentor"
+
+    @property
+    def is_student_message(self) -> bool:
+
+        return self.sender_role == "student"
+
+    @property
+    def has_sender(self) -> bool:
+
+        return self.sender_id is not None
+
+    # ======================================
+    # System Event Properties
+    # ======================================
+
+    @property
+    def system_event(self) -> ChatSystemEventType | None:
+
+        if not self.system_event_type:
+
+            return None
+
+        return ChatSystemEventType(
+            self.system_event_type
+        )
+
+    # ======================================
+    # Message Statistics
+    # ======================================
+
+    @property
+    def character_count(self) -> int:
+
+        return len(self.content or "")
+
+    @property
+    def content_size_bytes(self) -> int:
+
+        return len(
+            (self.content or "").encode("utf-8")
+        )
+
+    @property
+    def line_count(self) -> int:
+
+        return (
+            (self.content or "").count("\n") + 1
+        )
+
+    # ======================================
+    # Model Representation
+    # ======================================
+
+    def __repr__(self) -> str:
+
+        return (
+            f"<ChatMessage("
+            f"id={self.id}, "
+            f"session_id={self.session_id}, "
+            f"sender_id={self.sender_id}, "
+            f"sequence={self.sequence}, "
+            f"message_type={self.message_type}, "
+            f"source={self.source}"
+            f")>"
+        )
