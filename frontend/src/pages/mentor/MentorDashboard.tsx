@@ -65,7 +65,9 @@ import { cn } from "../../utils/cn";
  * corresponding pages have been implemented.
  */
 
-const ENABLED_QUICK_ACTION_PATHS: readonly string[] = [];
+const ENABLED_QUICK_ACTION_PATHS: readonly string[] = [
+  APP_ROUTES.MENTOR.AVAILABILITY,
+];
 
 // ============================================================
 // PROFILE ERROR COMPONENT

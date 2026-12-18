@@ -34,6 +34,8 @@ import ResetPasswordPage from "../pages/auth/ResetPasswordPage";
 
 import MentorDashboard from "../pages/mentor/MentorDashboard";
 
+import MentorAvailabilityPage from "../pages/mentor/MentorAvailabilityPage";
+
 /* ==========================================
    Student Pages
 ========================================== */
@@ -182,20 +184,11 @@ export function AppRoutes() {
               }
             />
 
-            {/* Mentor Availability Management */}
+            {/* Actual Mentor Availability Management */}
 
             <Route
               path={APP_ROUTES.MENTOR.AVAILABILITY}
-              element={
-                <FeaturePendingPage
-                  title="Manage Availability"
-                  description="
-                    Create, update and organize
-                    your mentoring availability
-                    schedule.
-                  "
-                />
-              }
+              element={<MentorAvailabilityPage />}
             />
           </Route>
         </Route>
