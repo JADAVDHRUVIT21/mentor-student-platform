@@ -40,6 +40,8 @@ import MentorDashboard from "../pages/mentor/MentorDashboard";
 
 import StudentDashboard from "../pages/student/StudentDashboard";
 
+import MentorDiscoveryPage from "../pages/student/MentorDiscoveryPage";
+
 /* ==========================================
    Error and Temporary Pages
 ========================================== */
@@ -229,23 +231,13 @@ export function AppRoutes() {
               element={<StudentDashboard />}
             />
 
-            {/* Discover Mentors */}
+            {/* Actual Mentor Discovery Page */}
 
             <Route
               path={
                 APP_ROUTES.STUDENT.DISCOVER_MENTORS
               }
-              element={
-                <FeaturePendingPage
-                  title="Discover Mentors"
-                  description="
-                    Discover experienced mentors,
-                    explore their professional
-                    profiles and find the right
-                    mentor for your learning goals.
-                  "
-                />
-              }
+              element={<MentorDiscoveryPage />}
             />
 
             {/* Student Sessions */}

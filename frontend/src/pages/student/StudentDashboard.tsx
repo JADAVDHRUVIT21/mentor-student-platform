@@ -62,7 +62,9 @@ import { cn } from "../../utils/cn";
 // ENABLED QUICK ACTIONS
 // ============================================================
 
-const ENABLED_QUICK_ACTION_PATHS: readonly string[] = [];
+const ENABLED_QUICK_ACTION_PATHS: readonly string[] = [
+  APP_ROUTES.STUDENT.DISCOVER_MENTORS,
+];
 
 // ============================================================
 // DASHBOARD SKELETON
@@ -318,7 +320,7 @@ function StudentDashboardError({
           aria-hidden="true"
           className={cn(
             isRetrying &&
-              "animate-spin motion-reduce:animate-none",
+            "animate-spin motion-reduce:animate-none",
           )}
         />
 
@@ -410,7 +412,7 @@ function DashboardNotice({
             aria-hidden="true"
             className={cn(
               isRetrying &&
-                "animate-spin motion-reduce:animate-none",
+              "animate-spin motion-reduce:animate-none",
             )}
           />
 
