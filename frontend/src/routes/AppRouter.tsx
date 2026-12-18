@@ -45,6 +45,12 @@ import StudentDashboard from "../pages/student/StudentDashboard";
 import MentorDiscoveryPage from "../pages/student/MentorDiscoveryPage";
 
 /* ==========================================
+   Shared Authenticated Pages
+========================================== */
+
+import MySessionsPage from "../pages/shared/MySessionsPage";
+
+/* ==========================================
    Error and Temporary Pages
 ========================================== */
 
@@ -168,20 +174,11 @@ export function AppRoutes() {
               element={<MentorDashboard />}
             />
 
-            {/* Mentor Sessions */}
+            {/* Actual Mentor Session Management */}
 
             <Route
               path={APP_ROUTES.MENTOR.SESSIONS}
-              element={
-                <FeaturePendingPage
-                  title="My Sessions"
-                  description="
-                    View and manage your mentoring
-                    sessions, student requests
-                    and session history.
-                  "
-                />
-              }
+              element={<MySessionsPage />}
             />
 
             {/* Actual Mentor Availability Management */}
@@ -233,20 +230,11 @@ export function AppRoutes() {
               element={<MentorDiscoveryPage />}
             />
 
-            {/* Student Sessions */}
+            {/* Actual Student Session Management */}
 
             <Route
               path={APP_ROUTES.STUDENT.SESSIONS}
-              element={
-                <FeaturePendingPage
-                  title="My Sessions"
-                  description="
-                    View your mentoring sessions,
-                    track booking requests and
-                    access your session history.
-                  "
-                />
-              }
+              element={<MySessionsPage />}
             />
           </Route>
         </Route>
@@ -298,8 +286,7 @@ export function AppRoutes() {
             {/*
               Upcoming shared authenticated routes:
 
-              - Session details
-              - Session workspace
+              - Live session workspace
               - Collaborative code editor
               - Real-time chat
               - Video calling
@@ -307,6 +294,10 @@ export function AppRoutes() {
 
               These routes will be registered when
               their actual pages are implemented.
+
+              Session details are currently handled
+              by SessionDetailsDialog inside
+              MySessionsPage.
             */}
           </Route>
         </Route>

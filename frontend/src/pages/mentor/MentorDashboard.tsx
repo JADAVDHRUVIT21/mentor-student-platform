@@ -67,6 +67,7 @@ import { cn } from "../../utils/cn";
 
 const ENABLED_QUICK_ACTION_PATHS: readonly string[] = [
   APP_ROUTES.MENTOR.AVAILABILITY,
+  APP_ROUTES.MENTOR.SESSIONS,
 ];
 
 // ============================================================

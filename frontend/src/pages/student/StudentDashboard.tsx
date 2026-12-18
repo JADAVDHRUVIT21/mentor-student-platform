@@ -64,6 +64,7 @@ import { cn } from "../../utils/cn";
 
 const ENABLED_QUICK_ACTION_PATHS: readonly string[] = [
   APP_ROUTES.STUDENT.DISCOVER_MENTORS,
+  APP_ROUTES.STUDENT.SESSIONS,
 ];
 
 // ============================================================
@@ -320,7 +321,7 @@ function StudentDashboardError({
           aria-hidden="true"
           className={cn(
             isRetrying &&
-            "animate-spin motion-reduce:animate-none",
+              "animate-spin motion-reduce:animate-none",
           )}
         />
 
@@ -412,7 +413,7 @@ function DashboardNotice({
             aria-hidden="true"
             className={cn(
               isRetrying &&
-              "animate-spin motion-reduce:animate-none",
+                "animate-spin motion-reduce:animate-none",
             )}
           />
 
