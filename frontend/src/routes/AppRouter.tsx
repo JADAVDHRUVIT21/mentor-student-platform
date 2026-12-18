@@ -52,15 +52,15 @@ import MySessionsPage from "../pages/shared/MySessionsPage";
 
 import ProfilePage from "../pages/shared/ProfilePage";
 
+import SettingsPage from "../pages/shared/SettingsPage";
+
 /* ==========================================
-   Error and Temporary Pages
+   Error Pages
 ========================================== */
 
 import ForbiddenPage from "../pages/errors/ForbiddenPage";
 
 import NotFoundPage from "../pages/errors/NotFoundPage";
-
-import FeaturePendingPage from "../pages/errors/FeaturePendingPage";
 
 /* ==========================================
    Application Layouts
@@ -260,20 +260,11 @@ export function AppRoutes() {
               element={<ProfilePage />}
             />
 
-            {/* Account Settings */}
+            {/* Actual Account Settings */}
 
             <Route
               path={APP_ROUTES.SETTINGS}
-              element={
-                <FeaturePendingPage
-                  title="Account Settings"
-                  description="
-                    Manage your account security,
-                    appearance and application
-                    preferences.
-                  "
-                />
-              }
+              element={<SettingsPage />}
             />
 
             {/*
@@ -295,6 +286,16 @@ export function AppRoutes() {
               Profile management is handled by
               ProfilePage for both mentor and
               student accounts.
+
+              Account settings are handled by
+              SettingsPage for both mentor and
+              student accounts, including:
+
+              - Account information
+              - Password management
+              - Appearance preferences
+              - Account security
+              - Secure logout
             */}
           </Route>
         </Route>
@@ -346,4 +347,4 @@ export function AppRouter() {
    Default Export
 ========================================== */
 
-export default AppRouter;
+export default AppRouter; 

@@ -69,6 +69,7 @@ const ENABLED_QUICK_ACTION_PATHS: readonly string[] = [
   APP_ROUTES.MENTOR.AVAILABILITY,
   APP_ROUTES.MENTOR.SESSIONS,
   APP_ROUTES.PROFILE,
+  APP_ROUTES.SETTINGS,
 ];
 
 // ============================================================
