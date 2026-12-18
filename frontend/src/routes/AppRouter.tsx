@@ -10,10 +10,6 @@ import {
   Navigate,
 } from "react-router-dom";
 
-import {
-  LayoutDashboard,
-} from "lucide-react";
-
 /* ==========================================
    Public Pages
 ========================================== */
@@ -37,6 +33,12 @@ import ResetPasswordPage from "../pages/auth/ResetPasswordPage";
 ========================================== */
 
 import MentorDashboard from "../pages/mentor/MentorDashboard";
+
+/* ==========================================
+   Student Pages
+========================================== */
+
+import StudentDashboard from "../pages/student/StudentDashboard";
 
 /* ==========================================
    Error and Temporary Pages
@@ -67,159 +69,12 @@ import GuestRoute from "./GuestRoute";
 import RoleRoute from "./RoleRoute";
 
 /* ==========================================
-   Authentication Store
-========================================== */
-
-import {
-  useAuthStore,
-  selectUser,
-} from "../stores/authStore";
-
-/* ==========================================
    Navigation Configuration
 ========================================== */
 
 import {
   APP_ROUTES,
 } from "../config/navigation";
-
-/* ==========================================
-   Temporary Student Dashboard
-========================================== */
-
-/**
- * Temporary authenticated student dashboard.
- *
- * Uses actual authenticated user information.
- *
- * The complete StudentDashboard will be
- * implemented during Step 41.
- *
- * No dummy statistics or records.
- */
-
-function StudentDashboardEntry() {
-  const user = useAuthStore(selectUser);
-
-  if (!user) {
-    return (
-      <Navigate
-        to={APP_ROUTES.LOGIN}
-        replace
-      />
-    );
-  }
-
-  if (
-    !user.is_active ||
-    user.role !== "student"
-  ) {
-    return (
-      <Navigate
-        to={APP_ROUTES.FORBIDDEN}
-        replace
-      />
-    );
-  }
-
-  return (
-    <section
-      aria-labelledby="dashboard-heading"
-      className="w-full min-w-0 space-y-6"
-    >
-      {/* =====================================
-          Welcome Heading
-      ===================================== */}
-
-      <div>
-        <p
-          className="
-            text-xs font-semibold
-            uppercase tracking-wider
-            text-primary
-          "
-        >
-          Student Workspace
-        </p>
-
-        <h1
-          id="dashboard-heading"
-          className="
-            mt-2 wrap-break-word
-            text-2xl font-semibold
-            tracking-tight text-foreground
-            sm:text-3xl
-          "
-        >
-          Welcome, {user.full_name}
-        </h1>
-
-        <p
-          className="
-            mt-2 text-sm
-            text-muted-foreground
-          "
-        >
-          You are signed in to your account.
-        </p>
-      </div>
-
-      {/* =====================================
-          Dashboard Entry Card
-      ===================================== */}
-
-      <div
-        className="
-          flex min-h-64 flex-col
-          items-center justify-center
-          rounded-window
-          border border-border
-          bg-surface p-6
-          text-center shadow-card
-          animate-fade-in
-          motion-reduce:animate-none
-          sm:p-10
-        "
-      >
-        <div
-          className="
-            mb-5 flex size-16
-            items-center justify-center
-            rounded-2xl
-            bg-primary-soft text-primary
-          "
-        >
-          <LayoutDashboard
-            aria-hidden="true"
-            className="size-8"
-            strokeWidth={1.8}
-          />
-        </div>
-
-        <h2
-          className="
-            text-lg font-semibold
-            text-foreground
-          "
-        >
-          Student Dashboard
-        </h2>
-
-        <p
-          className="
-            mt-2 max-w-sm text-sm
-            leading-relaxed
-            text-muted-foreground
-          "
-        >
-          Your account is connected.
-          Dashboard features are currently
-          under development.
-        </p>
-      </div>
-    </section>
-  );
-}
 
 /* ==========================================
    Application Routes
@@ -367,11 +222,11 @@ export function AppRoutes() {
               }
             />
 
-            {/* Temporary Student Dashboard */}
+            {/* Actual Student Dashboard */}
 
             <Route
               path={APP_ROUTES.STUDENT.DASHBOARD}
-              element={<StudentDashboardEntry />}
+              element={<StudentDashboard />}
             />
 
             {/* Discover Mentors */}
