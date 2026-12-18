@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Code2,
   Loader2,
-  MessageSquare,
   Video,
   RefreshCw,
   WifiOff,
@@ -37,6 +36,7 @@ import WorkspaceHeader from "../../components/workspace/WorkspaceHeader";
 import ParticipantPanel from "../../components/workspace/ParticipantPanel";
 import WaitingRoom from "../../components/workspace/WaitingRoom";
 import WorkspaceToolbar from "../../components/workspace/WorkspaceToolbar";
+import ChatPanel from "../../components/chat/ChatPanel";
 
 export function SessionWorkspacePageSkeleton() {
   return (
@@ -317,23 +317,10 @@ function SessionWorkspaceContent({
 
               <ParticipantPanel workspace={workspace} />
 
-              <section className="rounded-2xl border border-border bg-surface p-4 sm:col-span-2 xl:col-span-1">
-                <div className="mb-4 flex items-center gap-2">
-                  <MessageSquare className="h-5 w-5 text-primary" />
-
-                  <h2 className="font-semibold">
-                    Session chat
-                  </h2>
-                </div>
-
-                <div className="flex min-h-[180px] flex-col items-center justify-center gap-3 rounded-xl bg-surface-secondary p-4 text-center">
-                  <MessageSquare className="h-8 w-8 text-muted-foreground" />
-
-                  <p className="text-xs text-muted-foreground">
-                    Real-time chat integration pending
-                  </p>
-                </div>
-              </section>
+              <ChatPanel
+                workspace={workspace}
+                className="h-[520px] sm:col-span-2 xl:col-span-1 xl:h-[560px]"
+              />
             </aside>
           </div>
         )}
