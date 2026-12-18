@@ -1,3 +1,4 @@
+
 /**
  * Mentor Student Platform
  * Centralized Application Router
@@ -53,6 +54,8 @@ import MySessionsPage from "../pages/shared/MySessionsPage";
 import ProfilePage from "../pages/shared/ProfilePage";
 
 import SettingsPage from "../pages/shared/SettingsPage";
+
+import SessionWorkspacePage from "../pages/shared/SessionWorkspacePage";
 
 /* ==========================================
    Error Pages
@@ -266,38 +269,33 @@ export function AppRoutes() {
               path={APP_ROUTES.SETTINGS}
               element={<SettingsPage />}
             />
-
-            {/*
-              Upcoming shared authenticated routes:
-
-              - Live session workspace
-              - Collaborative code editor
-              - Real-time chat
-              - Video calling
-              - Screen sharing
-
-              These routes will be registered when
-              their actual pages are implemented.
-
-              Session details are currently handled
-              by SessionDetailsDialog inside
-              MySessionsPage.
-
-              Profile management is handled by
-              ProfilePage for both mentor and
-              student accounts.
-
-              Account settings are handled by
-              SettingsPage for both mentor and
-              student accounts, including:
-
-              - Account information
-              - Password management
-              - Appearance preferences
-              - Account security
-              - Secure logout
-            */}
           </Route>
+
+          {/* =================================
+              Standalone Live Session Workspace
+
+              This route intentionally remains
+              outside AppLayout.
+
+              The workspace provides its own:
+              - Workspace header
+              - Session countdown
+              - Waiting room
+              - Participant presence
+              - Session toolbar
+              - Collaboration panels
+
+              Both mentor and student accounts
+              can access this route.
+
+              Actual session access is validated
+              through backend permissions.
+          ================================= */}
+
+          <Route
+            path={APP_ROUTES.SESSION_WORKSPACE}
+            element={<SessionWorkspacePage />}
+          />
         </Route>
       </Route>
 
@@ -347,4 +345,4 @@ export function AppRouter() {
    Default Export
 ========================================== */
 
-export default AppRouter; 
+export default AppRouter;

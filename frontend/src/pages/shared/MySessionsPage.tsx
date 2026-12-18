@@ -21,6 +21,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Link,
   Navigate,
+  useNavigate,
 } from "react-router-dom";
 
 import SessionFilters from "../../components/sessions/SessionFilters";
@@ -42,6 +43,7 @@ import {
 import {
   APP_ROUTES,
   getDashboardPath,
+  getSessionWorkspacePath,
 } from "../../config/navigation";
 
 import { cn } from "../../utils/cn";
@@ -259,6 +261,8 @@ function MySessionsFooter() {
 // ============================================================
 
 export function MySessionsPage() {
+  const navigate = useNavigate();
+
   // ==========================================================
   // AUTHENTICATION
   // ==========================================================
@@ -686,7 +690,10 @@ export function MySessionsPage() {
 
       <SessionDetailsDialog
         management={management}
-        workspaceEnabled={false}
+        workspaceEnabled={true}
+        onJoinSession={(sessionId) => {
+          navigate(getSessionWorkspacePath(sessionId));
+        }}
       />
 
       {/* ================================================== */}

@@ -27,23 +27,16 @@ export type NavigationMatch =
 
 export interface NavigationItem {
   readonly id: string;
-
   readonly label: string;
-
   readonly description: string;
-
   readonly path: string;
-
   readonly icon: LucideIcon;
-
   readonly match: NavigationMatch;
 }
 
 export interface NavigationGroup {
   readonly id: string;
-
   readonly label: string;
-
   readonly items: readonly NavigationItem[];
 }
 
@@ -82,10 +75,25 @@ export const APP_ROUTES = Object.freeze({
 
   SETTINGS: "/settings",
 
+  SESSION_WORKSPACE: "/sessions/:sessionId/workspace",
+
   FORBIDDEN: "/403",
 
   NOT_FOUND: "/404",
 });
+
+/* ==========================================
+   Session Workspace Path
+========================================== */
+
+export function getSessionWorkspacePath(
+  sessionId: string,
+): string {
+  return APP_ROUTES.SESSION_WORKSPACE.replace(
+    ":sessionId",
+    encodeURIComponent(sessionId),
+  );
+}
 
 /* ==========================================
    Mentor Navigation
