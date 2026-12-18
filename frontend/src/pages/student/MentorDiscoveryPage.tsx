@@ -3,12 +3,15 @@
  * Student Mentor Discovery Page
  */
 
+import { useState } from "react";
+
 import {
   ArrowLeft,
   GraduationCap,
   Search,
   ShieldCheck,
   UsersRound,
+  CalendarDays,
 } from "lucide-react";
 
 import {
@@ -22,21 +25,39 @@ import MentorGrid from "../../components/mentors/MentorGrid";
 import MentorPagination from "../../components/mentors/MentorPagination";
 import MentorProfileDetails from "../../components/mentors/MentorProfileDetails";
 
+import SessionBookingDialog from "../../components/booking/SessionBookingDialog";
+
 import {
   MentorDiscoveryGridSkeleton,
 } from "../../components/mentors/MentorGrid";
 
 import useMentorDiscovery from "../../hooks/useMentorDiscovery";
 
+import type {
+  MentorPublicProfileResponse,
+} from "../../types/mentor";
+
 import {
   useAuthStore,
   selectUser,
   selectAuthStatus,
+  getAuthGeneration,
+  isLogoutInProgress,
 } from "../../stores/authStore";
 
 import { APP_ROUTES } from "../../config/navigation";
 
 import { cn } from "../../utils/cn";
+
+// ============================================================
+// BOOKING CONTEXT
+// ============================================================
+
+interface BookingContext {
+  mentor: MentorPublicProfileResponse;
+  studentId: string;
+  generation: number;
+}
 
 // ============================================================
 // PAGE SKELETON
@@ -124,8 +145,9 @@ function MentorDiscoveryHeader() {
 
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-white/80 sm:text-base">
           Discover experienced mentors, explore
-          their technical expertise and find the
-          right guidance for your learning journey.
+          their technical expertise and book
+          personalized mentoring sessions for
+          your learning journey.
         </p>
 
         <div className="mt-6 flex flex-wrap gap-2.5">
@@ -145,6 +167,15 @@ function MentorDiscoveryHeader() {
             />
 
             Professional Guidance
+          </span>
+
+          <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-2 text-xs font-medium">
+            <CalendarDays
+              size={15}
+              aria-hidden="true"
+            />
+
+            Book Sessions
           </span>
         </div>
       </div>
@@ -182,8 +213,8 @@ function MentorDiscoveryFooter() {
       </div>
 
       <p>
-        Mentor information is retrieved from
-        registered platform profiles.
+        Session bookings are subject to mentor
+        availability and approval.
       </p>
     </footer>
   );
@@ -194,20 +225,27 @@ function MentorDiscoveryFooter() {
 // ============================================================
 
 export function MentorDiscoveryPage() {
-  // ----------------------------------------------------------
-  // Authentication
-  // ----------------------------------------------------------
+  // ==========================================================
+  // AUTHENTICATION
+  // ==========================================================
 
   const user = useAuthStore(selectUser);
 
   const authStatus =
     useAuthStore(selectAuthStatus);
 
-  // ----------------------------------------------------------
-  // Mentor discovery data and actions
-  // ----------------------------------------------------------
+  // ==========================================================
+  // MENTOR DISCOVERY
+  // ==========================================================
 
   const discovery = useMentorDiscovery();
+
+  // ==========================================================
+  // SESSION BOOKING STATE
+  // ==========================================================
+
+  const [bookingContext, setBookingContext] =
+    useState<BookingContext | null>(null);
 
   // ==========================================================
   // AUTHENTICATION GUARDS
@@ -252,6 +290,22 @@ export function MentorDiscoveryPage() {
     discovery.totalMentors !== null &&
     discovery.totalMentors > 0;
 
+  // Validate the booking context against
+  // the current authenticated student.
+
+  const activeBookingMentor =
+    bookingContext &&
+    bookingContext.studentId === user.id &&
+    bookingContext.generation ===
+      getAuthGeneration() &&
+    !isLogoutInProgress()
+      ? bookingContext.mentor
+      : null;
+
+  const isBookingOpen =
+    activeBookingMentor !== null &&
+    !discovery.isMentorProfileOpen;
+
   // ==========================================================
   // PAGE CHANGE HANDLER
   // ==========================================================
@@ -284,6 +338,78 @@ export function MentorDiscoveryPage() {
         behavior: "instant",
         block: "start",
       });
+  }
+
+  // ==========================================================
+  // OPEN MENTOR PROFILE
+  // ==========================================================
+
+  function handleViewProfile(
+    mentorId: string,
+  ): void {
+    if (
+      controlsDisabled ||
+      isBookingOpen
+    ) {
+      return;
+    }
+
+    discovery.openMentorProfile(
+      mentorId,
+    );
+  }
+
+  // ==========================================================
+  // OPEN SESSION BOOKING
+  // ==========================================================
+
+  function handleBookSession(
+    mentor: MentorPublicProfileResponse,
+  ): void {
+    const currentState =
+      useAuthStore.getState();
+
+    if (
+      controlsDisabled ||
+      isLogoutInProgress() ||
+      currentState.status !==
+        "authenticated" ||
+      !currentState.user ||
+      currentState.user.role !==
+        "student" ||
+      !currentState.user.is_active ||
+      currentState.user.id ===
+        mentor.user_id ||
+      mentor.is_available !== true
+    ) {
+      return;
+    }
+
+    // Store the complete mentor profile
+    // before closing the profile dialog.
+
+    setBookingContext({
+      mentor,
+
+      studentId:
+        currentState.user.id,
+
+      generation:
+        getAuthGeneration(),
+    });
+
+    // Avoid overlapping native dialogs
+    // and conflicting body scroll locks.
+
+    discovery.closeMentorProfile();
+  }
+
+  // ==========================================================
+  // CLOSE SESSION BOOKING
+  // ==========================================================
+
+  function handleCloseBooking(): void {
+    setBookingContext(null);
   }
 
   // ==========================================================
@@ -344,8 +470,6 @@ export function MentorDiscoveryPage() {
         aria-label="Search and filter mentors"
         className="min-w-0 space-y-4"
       >
-        {/* Search bar */}
-
         <MentorSearchBar
           value={discovery.searchInput}
           onChange={discovery.setSearch}
@@ -358,8 +482,6 @@ export function MentorDiscoveryPage() {
           disabled={controlsDisabled}
           placeholder="Search mentors, skills or expertise..."
         />
-
-        {/* Advanced filters */}
 
         <MentorFilters
           filters={discovery.filters}
@@ -403,7 +525,7 @@ export function MentorDiscoveryPage() {
           }
           disabled={controlsDisabled}
           onViewProfile={
-            discovery.openMentorProfile
+            handleViewProfile
           }
           onRetry={
             discovery.refreshMentors
@@ -456,7 +578,8 @@ export function MentorDiscoveryPage() {
 
       <MentorProfileDetails
         isOpen={
-          discovery.isMentorProfileOpen
+          discovery.isMentorProfileOpen &&
+          !isBookingOpen
         }
         mentor={
           discovery.selectedMentor
@@ -479,7 +602,26 @@ export function MentorDiscoveryPage() {
         onRetry={
           discovery.refreshMentorProfile
         }
-        bookingEnabled={false}
+        onBookSession={
+          handleBookSession
+        }
+        bookingEnabled={
+          discovery.isEnabled &&
+          !discovery.isMentorDetailError &&
+          !discovery.isMentorDetailFetching &&
+          discovery.selectedMentor
+            ?.is_available === true
+        }
+      />
+
+      {/* ================================================== */}
+      {/* ACTUAL STUDENT SESSION BOOKING DIALOG               */}
+      {/* ================================================== */}
+
+      <SessionBookingDialog
+        isOpen={isBookingOpen}
+        mentor={activeBookingMentor}
+        onClose={handleCloseBooking}
       />
 
       {/* ================================================== */}
