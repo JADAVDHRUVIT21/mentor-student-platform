@@ -1,18 +1,15 @@
-
 import AppRouter from "./routes/AppRouter";
+
+import AppQueryProvider from "./providers/AppQueryProvider";
 
 import "./App.css";
 
-/* ==========================================
-   Root Application Component
-========================================== */
-
 function App() {
-  return <AppRouter />;
+  return (
+    <AppQueryProvider>
+      <AppRouter />
+    </AppQueryProvider>
+  );
 }
-
-/* ==========================================
-   Default Export
-========================================== */
 
 export default App;

@@ -1,3 +1,7 @@
+/**
+ * Mentor Student Platform
+ * Centralized Application Router
+ */
 
 import {
   BrowserRouter,
@@ -29,12 +33,20 @@ import ForgotPasswordPage from "../pages/auth/ForgotPasswordPage";
 import ResetPasswordPage from "../pages/auth/ResetPasswordPage";
 
 /* ==========================================
-   Error Pages
+   Mentor Pages
+========================================== */
+
+import MentorDashboard from "../pages/mentor/MentorDashboard";
+
+/* ==========================================
+   Error and Temporary Pages
 ========================================== */
 
 import ForbiddenPage from "../pages/errors/ForbiddenPage";
 
 import NotFoundPage from "../pages/errors/NotFoundPage";
+
+import FeaturePendingPage from "../pages/errors/FeaturePendingPage";
 
 /* ==========================================
    Application Layouts
@@ -72,28 +84,39 @@ import {
 } from "../config/navigation";
 
 /* ==========================================
-   Temporary Dashboard Entry
+   Temporary Student Dashboard
 ========================================== */
 
-/*
- * Temporary authenticated dashboard entry.
+/**
+ * Temporary authenticated student dashboard.
  *
  * Uses actual authenticated user information.
  *
- * Mentor dashboard: Step 40.
- * Student dashboard: Step 41.
+ * The complete StudentDashboard will be
+ * implemented during Step 41.
  *
  * No dummy statistics or records.
  */
 
-function DashboardEntry() {
-  const user =
-    useAuthStore(selectUser);
+function StudentDashboardEntry() {
+  const user = useAuthStore(selectUser);
 
   if (!user) {
     return (
       <Navigate
         to={APP_ROUTES.LOGIN}
+        replace
+      />
+    );
+  }
+
+  if (
+    !user.is_active ||
+    user.role !== "student"
+  ) {
+    return (
+      <Navigate
+        to={APP_ROUTES.FORBIDDEN}
         replace
       />
     );
@@ -116,13 +139,13 @@ function DashboardEntry() {
             text-primary
           "
         >
-          {user.role} workspace
+          Student Workspace
         </p>
 
         <h1
           id="dashboard-heading"
           className="
-            mt-2 break-words
+            mt-2 wrap-break-word
             text-2xl font-semibold
             tracking-tight text-foreground
             sm:text-3xl
@@ -179,9 +202,7 @@ function DashboardEntry() {
             text-foreground
           "
         >
-          {user.role === "mentor"
-            ? "Mentor dashboard"
-            : "Student dashboard"}
+          Student Dashboard
         </h2>
 
         <p
@@ -257,7 +278,6 @@ export function AppRoutes() {
       ===================================== */}
 
       <Route element={<ProtectedRoute />}>
-
         {/* ===================================
             Mentor-Only Routes
         =================================== */}
@@ -282,19 +302,44 @@ export function AppRoutes() {
               }
             />
 
-            {/* Mentor Dashboard */}
+            {/* Actual Mentor Dashboard */}
 
             <Route
               path={APP_ROUTES.MENTOR.DASHBOARD}
-              element={<DashboardEntry />}
+              element={<MentorDashboard />}
             />
 
-            {/*
-              Upcoming mentor routes:
+            {/* Mentor Sessions */}
 
-              - Mentor sessions
-              - Availability management
-            */}
+            <Route
+              path={APP_ROUTES.MENTOR.SESSIONS}
+              element={
+                <FeaturePendingPage
+                  title="My Sessions"
+                  description="
+                    View and manage your mentoring
+                    sessions, student requests
+                    and session history.
+                  "
+                />
+              }
+            />
+
+            {/* Mentor Availability Management */}
+
+            <Route
+              path={APP_ROUTES.MENTOR.AVAILABILITY}
+              element={
+                <FeaturePendingPage
+                  title="Manage Availability"
+                  description="
+                    Create, update and organize
+                    your mentoring availability
+                    schedule.
+                  "
+                />
+              }
+            />
           </Route>
         </Route>
 
@@ -322,34 +367,109 @@ export function AppRoutes() {
               }
             />
 
-            {/* Student Dashboard */}
+            {/* Temporary Student Dashboard */}
 
             <Route
               path={APP_ROUTES.STUDENT.DASHBOARD}
-              element={<DashboardEntry />}
+              element={<StudentDashboardEntry />}
             />
 
-            {/*
-              Upcoming student routes:
+            {/* Discover Mentors */}
 
-              - Discover mentors
-              - Student sessions
-              - Session booking
-            */}
+            <Route
+              path={
+                APP_ROUTES.STUDENT.DISCOVER_MENTORS
+              }
+              element={
+                <FeaturePendingPage
+                  title="Discover Mentors"
+                  description="
+                    Discover experienced mentors,
+                    explore their professional
+                    profiles and find the right
+                    mentor for your learning goals.
+                  "
+                />
+              }
+            />
+
+            {/* Student Sessions */}
+
+            <Route
+              path={APP_ROUTES.STUDENT.SESSIONS}
+              element={
+                <FeaturePendingPage
+                  title="My Sessions"
+                  description="
+                    View your mentoring sessions,
+                    track booking requests and
+                    access your session history.
+                  "
+                />
+              }
+            />
           </Route>
         </Route>
 
-        {/*
-          Upcoming shared authenticated routes:
+        {/* ===================================
+            Shared Authenticated Routes
+        =================================== */}
 
-          - Profile management
-          - Account settings
-          - Session workspace
+        <Route
+          element={
+            <RoleRoute
+              allowedRoles={["mentor", "student"]}
+            />
+          }
+        >
+          <Route element={<AppLayout />}>
+            {/* Profile Management */}
 
-          These routes will be added when
-          their actual pages are implemented.
-        */}
+            <Route
+              path={APP_ROUTES.PROFILE}
+              element={
+                <FeaturePendingPage
+                  title="My Profile"
+                  description="
+                    Manage your personal information,
+                    profile photo and professional
+                    or academic details.
+                  "
+                />
+              }
+            />
 
+            {/* Account Settings */}
+
+            <Route
+              path={APP_ROUTES.SETTINGS}
+              element={
+                <FeaturePendingPage
+                  title="Account Settings"
+                  description="
+                    Manage your account security,
+                    appearance and application
+                    preferences.
+                  "
+                />
+              }
+            />
+
+            {/*
+              Upcoming shared authenticated routes:
+
+              - Session details
+              - Session workspace
+              - Collaborative code editor
+              - Real-time chat
+              - Video calling
+              - Screen sharing
+
+              These routes will be registered when
+              their actual pages are implemented.
+            */}
+          </Route>
+        </Route>
       </Route>
 
       {/* =====================================
