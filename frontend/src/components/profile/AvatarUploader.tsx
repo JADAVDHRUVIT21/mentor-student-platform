@@ -39,7 +39,6 @@ import {
 
 import { normalizeApiError } from "../../utils/apiError";
 
-import { cn } from "../../utils/cn";
 
 interface AvatarUploaderProps {
   fullName: string;
