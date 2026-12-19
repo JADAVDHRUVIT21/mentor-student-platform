@@ -94,3 +94,12 @@ desktop.ini
 
 .vercel/
 .netlify/
+
+# Temporary collaboration development exports
+/collaboration-protocol.txt
+/collaboration-engine.txt
+/collaboration-events.txt
+/collaboration-hook-integration.txt
+/collaboration-manager-final.txt
+/collaboration-services-final.txt
+/realtime-service.txt
