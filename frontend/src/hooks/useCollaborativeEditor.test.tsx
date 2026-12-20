@@ -20,7 +20,8 @@ import {
 } from "./useCollaborativeEditor";
 
 import {
-  getCodeDocument,
+  initializeCodeDocument,
+  downloadCodeDocument,
   saveCodeDocument,
 } from "../api/collaboration";
 
@@ -33,6 +34,8 @@ import {
 
 import type {
   CodeDocumentDetailResponse,
+  CodeDocumentSaveResponse,
+  CodeDownloadResponse,
   CodeSyncResponse,
   CodeUpdateAcknowledgement,
   CollaborationPresenceResponse,
@@ -54,10 +57,15 @@ import {
    Mock REST API
 ========================================== */
 
+import { downloadEditorSource } from "../utils/editorDownload";
+
+vi.mock("../utils/editorDownload", () => ({ downloadEditorSource: vi.fn() }));
+
 vi.mock("../api/collaboration", () => ({
-  getCodeDocument: vi.fn(),
+  initializeCodeDocument: vi.fn(),
 
   saveCodeDocument: vi.fn(),
+  downloadCodeDocument: vi.fn(),
 }));
 
 /* ==========================================
@@ -551,14 +559,19 @@ function emitPresence(
 ========================================== */
 
 describe("useCollaborativeEditor", () => {
-  const getDocumentMock =
-    vi.mocked(getCodeDocument);
+  const initializeDocumentMock =
+    vi.mocked(initializeCodeDocument);
 
   const saveDocumentMock =
     vi.mocked(saveCodeDocument);
 
+  const downloadMock = vi.mocked(downloadCodeDocument);
+
   beforeEach(() => {
-    getDocumentMock.mockResolvedValue(
+    downloadMock.mockReset();
+    saveDocumentMock.mockReset();
+    initializeDocumentMock.mockReset();
+    initializeDocumentMock.mockResolvedValue(
       createDocumentResponse(),
     );
   });
@@ -666,7 +679,7 @@ describe("useCollaborativeEditor", () => {
     });
 
     expect(
-      getDocumentMock,
+      initializeDocumentMock,
     ).not.toHaveBeenCalled();
 
     expect(
@@ -678,13 +691,13 @@ describe("useCollaborativeEditor", () => {
     ).toBe(true);
   });
 
-  it("loads the code document from REST API", async () => {
+  it("initializes and loads the code document from REST API", async () => {
     const { result } =
       createEnvironment();
 
     await waitFor(() => {
       expect(
-        getDocumentMock,
+        initializeDocumentMock,
       ).toHaveBeenCalledWith(
         SESSION_ID,
 
@@ -921,7 +934,7 @@ describe("useCollaborativeEditor", () => {
   });
 
   it("respects REST API editing permissions", async () => {
-    getDocumentMock.mockResolvedValue(
+    initializeDocumentMock.mockResolvedValue(
       createDocumentResponse(false),
     );
 
@@ -1382,7 +1395,7 @@ describe("useCollaborativeEditor", () => {
   ======================================== */
 
   it("handles REST document loading errors", async () => {
-    getDocumentMock.mockRejectedValue(
+    initializeDocumentMock.mockRejectedValue(
       new Error("Document loading failed"),
     );
 
@@ -1409,7 +1422,7 @@ describe("useCollaborativeEditor", () => {
   });
 
   it("clears the current error", async () => {
-    getDocumentMock.mockRejectedValue(
+    initializeDocumentMock.mockRejectedValue(
       new Error("Document loading failed"),
     );
 
@@ -1437,7 +1450,7 @@ describe("useCollaborativeEditor", () => {
 
     response.permissions.can_view = false;
 
-    getDocumentMock.mockResolvedValue(
+    initializeDocumentMock.mockResolvedValue(
       response,
     );
 
@@ -1457,6 +1470,189 @@ describe("useCollaborativeEditor", () => {
     expect(
       result.current.isEditable,
     ).toBe(false);
+  });
+
+  /* ========================================
+     Permission Hardening
+  ======================================== */
+
+  it("rejects a document belonging to a different session", async () => {
+    const response = createDocumentResponse();
+    response.document.session_id = "other-session";
+    initializeDocumentMock.mockResolvedValue(response);
+    const { result, socket } = createEnvironment();
+
+    await waitFor(() => expect(result.current.error).toMatch(/session mismatch/i));
+    expect(result.current.document).toBeNull();
+    expect(result.current.yText).toBeNull();
+    expect(socket.getListenerCount()).toBe(0);
+    expect(socket.send).not.toHaveBeenCalled();
+  });
+
+  it("never starts collaboration without synchronization permission", async () => {
+    const response = createDocumentResponse();
+    response.permissions.can_sync = false;
+    initializeDocumentMock.mockResolvedValue(response);
+    const { result, socket } = createEnvironment();
+
+    await waitFor(() => expect(result.current.syncStatus).toBe("failed"));
+    act(() => result.current.resynchronize());
+    expect(result.current.isReadOnly).toBe(true);
+    expect(result.current.yText).toBeNull();
+    expect(socket.getListenerCount()).toBe(0);
+    expect(socket.send).not.toHaveBeenCalled();
+  });
+
+  it("rejects retained edit, cursor and save callbacks after permission revocation", async () => {
+    const { result, socket, rerender, initialProps } = await createReadyEnvironment("Hello");
+    const previous = result.current;
+    const text = previous.yText;
+    if (!text) throw new Error("Shared text unavailable.");
+
+    rerender({ ...initialProps, canEdit: false });
+    socket.send.mockClear();
+
+    act(() => {
+      expect(() => previous.applyEditorChanges(text, [
+        { rangeOffset: 5, rangeLength: 0, text: "!" },
+      ])).toThrow(/editing is currently unavailable/i);
+      previous.updateCursor({ line_number: 1, column: 1 });
+    });
+
+    await act(async () => {
+      expect(await previous.saveDocument()).toBe(false);
+    });
+
+    expect(result.current.content).toBe("Hello");
+    expect(result.current.isReadOnly).toBe(true);
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+    expect(socket.send).not.toHaveBeenCalled();
+  });
+
+  it("does not save when the server denies save permission", async () => {
+    const response = createDocumentResponse();
+    response.permissions.can_save = false;
+    initializeDocumentMock.mockResolvedValue(response);
+    const { result } = await createReadyEnvironment();
+
+    await act(async () => expect(await result.current.saveDocument()).toBe(false));
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+    expect(result.current.isEditable).toBe(true);
+  });
+
+  it("does not create a snapshot without snapshot permission", async () => {
+    const response = createDocumentResponse();
+    response.permissions.can_view_snapshots = false;
+    initializeDocumentMock.mockResolvedValue(response);
+    const { result } = await createReadyEnvironment();
+
+    await act(async () => expect(await result.current.saveDocument(true)).toBe(false));
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late save response even if edit access is restored", async () => {
+    const { result, rerender, initialProps } = await createReadyEnvironment();
+    let resolve!: (value: CodeDocumentSaveResponse) => void;
+    saveDocumentMock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    let pending!: Promise<boolean>;
+    act(() => { pending = result.current.saveDocument(); });
+    expect(result.current.isSaving).toBe(true);
+
+    rerender({ ...initialProps, canEdit: false });
+    rerender({ ...initialProps, canEdit: true });
+
+    await act(async () => {
+      resolve({
+        document_id: DOCUMENT_ID, session_id: SESSION_ID, revision: 1,
+        sequence: 1, save_status: "saved", saved_at: "2026-12-19T10:00:00Z",
+        snapshot_id: null, message: "Saved",
+      });
+      expect(await pending).toBe(false);
+    });
+
+    expect(result.current.lastSavedAt).toBeNull();
+    expect(result.current.isSaving).toBe(false);
+  });
+
+  it("allows authorized read-only users to download persisted source", async () => {
+    initializeDocumentMock.mockResolvedValue(createDocumentResponse(false));
+    const { result } = await createReadyEnvironment();
+    downloadMock.mockResolvedValueOnce({
+      document_id: DOCUMENT_ID, file_name: "main.py", programming_language: "python",
+      content: "print(1)", revision: 1, downloaded_at: "2026-12-19T10:00:00Z",
+    });
+
+    await act(async () => expect(await result.current.downloadDocument()).toBe(true));
+    expect(downloadEditorSource).toHaveBeenCalledWith({
+      fileName: "main.py", language: "python", content: "print(1)",
+    });
+    expect(result.current.isReadOnly).toBe(true);
+  });
+
+  it("does not request a download denied by the server", async () => {
+    const response = createDocumentResponse();
+    response.permissions.can_download = false;
+    initializeDocumentMock.mockResolvedValue(response);
+    const { result } = await createReadyEnvironment();
+
+    await act(async () => expect(await result.current.downloadDocument()).toBe(false));
+    expect(downloadMock).not.toHaveBeenCalled();
+    expect(downloadEditorSource).not.toHaveBeenCalled();
+  });
+
+  it("aborts and discards a download after losing the workspace connection", async () => {
+    const { result, rerender, initialProps } = await createReadyEnvironment();
+    let resolve!: (value: CodeDownloadResponse) => void;
+    downloadMock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    let pending!: Promise<boolean>;
+    act(() => { pending = result.current.downloadDocument(); });
+    expect(result.current.isDownloading).toBe(true);
+    const signal = downloadMock.mock.calls[0]?.[1]?.signal;
+
+    // Workspace status is authoritative even if the underlying socket still reports open.
+    rerender({ ...initialProps, socketStatus: "disconnected" });
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.isDownloading).toBe(false);
+
+    await act(async () => {
+      resolve({
+        document_id: DOCUMENT_ID, file_name: "main.py", programming_language: "python",
+        content: "private", revision: 1, downloaded_at: "2026-12-19T10:00:00Z",
+      });
+      expect(await pending).toBe(false);
+    });
+    expect(downloadEditorSource).not.toHaveBeenCalled();
+  });
+
+  it("does not resynchronize a replaced connection", async () => {
+    const { result, socket } = await createReadyEnvironment();
+    act(() => socket.emit("connection.replaced", {}));
+    socket.send.mockClear();
+    act(() => result.current.resynchronize());
+
+    expect(result.current.isReady).toBe(false);
+    expect(result.current.isReadOnly).toBe(true);
+    expect(socket.send).not.toHaveBeenCalled();
+    await act(async () => expect(await result.current.saveDocument()).toBe(false));
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects callbacks retained from a disabled editor lifecycle", async () => {
+    const { result, rerender, initialProps, socket } = await createReadyEnvironment();
+    const previous = result.current;
+    rerender({ ...initialProps, enabled: false });
+    socket.send.mockClear();
+
+    expect(result.current.document).toBeNull();
+    expect(result.current.yText).toBeNull();
+    act(() => previous.resynchronize());
+    await act(async () => {
+      expect(await previous.saveDocument()).toBe(false);
+      expect(await previous.downloadDocument()).toBe(false);
+    });
+    expect(socket.send).not.toHaveBeenCalled();
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+    expect(downloadMock).not.toHaveBeenCalled();
   });
 
   /* ========================================
@@ -1481,7 +1677,7 @@ describe("useCollaborativeEditor", () => {
   });
 
   it("aborts the REST request on unmount", async () => {
-    getDocumentMock.mockImplementation(
+    initializeDocumentMock.mockImplementation(
       () => new Promise(() => { }),
     );
 
@@ -1490,12 +1686,12 @@ describe("useCollaborativeEditor", () => {
 
     await waitFor(() => {
       expect(
-        getDocumentMock,
+        initializeDocumentMock,
       ).toHaveBeenCalled();
     });
 
     const request =
-      getDocumentMock.mock.calls[0];
+      initializeDocumentMock.mock.calls[0];
 
     const signal =
       request?.[1]?.signal;

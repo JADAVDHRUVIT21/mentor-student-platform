@@ -1,39 +1,38 @@
 from uuid import UUID
 
-from starlette.requests import Request
-from app.core.rate_limiter import limiter, AuthRateLimits
-
-from fastapi import APIRouter, Depends, HTTPException, status
-
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Response,
+    status,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
 
 from app.core.config import settings
-
+from app.core.rate_limiter import AuthRateLimits, limiter
 from app.core.security import (
-    verify_access_token,
     get_access_token,
     get_current_token_payload,
+    verify_access_token,
 )
-
 from app.db.database import get_db
-
 from app.schemas.auth import (
-    RegisterRequest,
-    RegisterResponse,
-    LoginRequest,
     AuthResponse,
-    UserResponse,
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
+    LoginRequest,
     MessageResponse,
     RefreshTokenRequest,
-    ForgotPasswordRequest,
+    RegisterRequest,
+    RegisterResponse,
     ResetPasswordRequest,
-    ChangePasswordRequest,
+    UserResponse,
 )
-
 from app.services.supabase_auth import supabase_auth_service
 from app.services.user_service import user_service
-
 
 # ==========================================
 # Authentication Router
@@ -53,12 +52,20 @@ router = APIRouter(
     "/register",
     response_model=RegisterResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        status.HTTP_201_CREATED: {
+            "model": RegisterResponse,
+            "description": "Account created and ready for sign-in.",
+        },
+    },
     summary="Register a new student or mentor",
 )
 @limiter.limit(AuthRateLimits.REGISTER)
 async def register(
     request: Request,
+    response: Response,
     payload_request: RegisterRequest,
+    db: AsyncSession = Depends(get_db),
 ) -> RegisterResponse:
 
     full_name = payload_request.full_name.strip()
@@ -80,30 +87,102 @@ async def register(
             detail="Password must not exceed 72 bytes.",
         )
 
-    # Register user with Supabase
-    try:
+    auto_confirm_development = (
+        settings.DEV_AUTO_CONFIRM_SIGNUP
+    )
 
-        await supabase_auth_service.register(
-            email=email,
-            password=payload_request.password,
+    if auto_confirm_development:
+        auth_result = {
+            "user": (
+                await supabase_auth_service
+                .register_development_account(
+                    email=email,
+                    password=payload_request.password,
+                    full_name=full_name,
+                    role=payload_request.role.value,
+                )
+            ),
+        }
+    else:
+        auth_result = {}
+
+        # Register user with Supabase
+        try:
+            auth_result = await supabase_auth_service.register(
+                email=email,
+                password=payload_request.password,
+                full_name=full_name,
+                role=payload_request.role.value,
+            )
+
+        except HTTPException as exc:
+            if exc.detail != "Unable to register with these details.":
+                raise
+
+    # Persist the selected role from this validated request. Do not
+    # derive permissions from mutable Supabase user metadata at login.
+    if (
+        auto_confirm_development
+        or supabase_auth_service.signup_has_new_identity(
+            auth_result,
+        )
+    ):
+        auth_user = auth_result.get("user")
+
+        if not isinstance(auth_user, dict):
+            session = auth_result.get("session")
+            auth_user = (
+                session.get("user")
+                if isinstance(session, dict)
+                else None
+            )
+
+        if not isinstance(auth_user, dict):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Invalid authentication provider response.",
+            )
+
+        try:
+            auth_user_id = UUID(str(auth_user["id"]))
+        except (KeyError, ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Invalid authentication provider response.",
+            )
+
+        await user_service.create_registered_user(
+            db=db,
+            user_id=auth_user_id,
             full_name=full_name,
+            email=email,
             role=payload_request.role.value,
         )
 
-    except HTTPException as exc:
+    email_confirmation_required = (
+        not auto_confirm_development
+        and not supabase_auth_service.signup_has_session(
+            auth_result,
+        )
+    )
 
-        if exc.detail != "Unable to register with these details.":
-            raise
+    if not email_confirmation_required:
+        response.status_code = status.HTTP_201_CREATED
 
-    # Return generic registration response
+    # Return a generic response that does not reveal whether an
+    # account already existed.
     return RegisterResponse(
         message=(
             "If registration is available for this email, "
             "you will receive a confirmation link. "
             "Please verify your email before logging in."
+            if email_confirmation_required
+            else "Account created. Signing you in."
         ),
         email=email,
-        email_confirmation_required=True,
+        email_confirmation_required=(
+            email_confirmation_required
+        ),
     )
 
 

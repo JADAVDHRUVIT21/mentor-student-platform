@@ -4,10 +4,6 @@ import {
   PhoneOff,
   RefreshCw,
   Loader2,
-  Mic,
-  Video,
-  Monitor,
-  MessageSquare,
 } from "lucide-react";
 
 import { toast } from "sonner";
@@ -54,45 +50,9 @@ export function WorkspaceToolbar({
     }
   };
 
-  const pendingControls = [
-    {
-      icon: Mic,
-      label: "Microphone",
-    },
-    {
-      icon: Video,
-      label: "Camera",
-    },
-    {
-      icon: Monitor,
-      label: "Screen share",
-    },
-    {
-      icon: MessageSquare,
-      label: "Chat",
-    },
-  ];
-
   return (
     <footer className="sticky bottom-0 z-30 border-t border-border bg-surface/95 px-4 py-3 backdrop-blur-xl">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-3 sm:justify-between">
-        <div className="flex items-center gap-2">
-          {pendingControls.map(
-            ({ icon: Icon, label }) => (
-              <button
-                key={label}
-                type="button"
-                disabled
-                aria-label={label}
-                title={`${label} — integration pending`}
-                className="flex h-11 w-11 cursor-not-allowed items-center justify-center rounded-xl border border-border bg-surface-secondary text-muted-foreground opacity-50"
-              >
-                <Icon className="h-5 w-5" />
-              </button>
-            ),
-          )}
-        </div>
-
         <div className="flex flex-wrap items-center justify-center gap-2">
           {isJoined &&
             !isConnected &&

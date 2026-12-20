@@ -1,11 +1,14 @@
 
+import logging
+import re
 from typing import Any
 
 import httpx
-
 from fastapi import HTTPException, status
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class SupabaseAuthService:
@@ -35,18 +38,24 @@ class SupabaseAuthService:
         data: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
         access_token: str | None = None,
+        admin: bool = False,
     ) -> dict[str, Any]:
 
+        api_key = self.api_key
         headers = {
-            "apikey": self.api_key,
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
 
-        if access_token:
+        if admin:
+            api_key = settings.SUPABASE_SECRET_KEY.get_secret_value()
+            headers["Authorization"] = f"Bearer {api_key}"
+        elif access_token:
             headers["Authorization"] = (
                 f"Bearer {access_token}"
             )
+
+        headers["apikey"] = api_key
 
         try:
 
@@ -77,7 +86,10 @@ class SupabaseAuthService:
             )
 
         if response.is_error:
-            self._handle_error(response)
+            self._handle_error(
+                response,
+                admin_request=admin,
+            )
 
         if not response.content:
             return {}
@@ -108,6 +120,8 @@ class SupabaseAuthService:
     @staticmethod
     def _handle_error(
         response: httpx.Response,
+        *,
+        admin_request: bool = False,
     ) -> None:
 
         try:
@@ -119,7 +133,44 @@ class SupabaseAuthService:
         except ValueError:
             payload = {}
 
-        error_code = payload.get("error_code", "")
+        error_code = (
+            payload.get("error_code")
+            or payload.get("code")
+            or ""
+        )
+
+        if not isinstance(error_code, str):
+            error_code = ""
+
+        status_code = response.status_code
+
+        if admin_request and status_code < 500:
+            log_code = (
+                error_code
+                if re.fullmatch(
+                    r"[A-Za-z0-9_.-]{1,80}",
+                    error_code,
+                )
+                else "unknown"
+            )
+            logger.warning(
+                "Supabase Auth admin request rejected with HTTP %s "
+                "(code=%s).",
+                status_code,
+                log_code,
+            )
+
+            if error_code in {
+                "email_exists",
+                "user_already_exists",
+            }:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "An account with this email already exists "
+                        "in the development project."
+                    ),
+                )
 
         error_messages = {
             "invalid_credentials":
@@ -174,9 +225,22 @@ class SupabaseAuthService:
                 "Reauthentication verification failed.",
         }
 
-        status_code = response.status_code
-
         if status_code >= 500:
+            log_code = (
+                error_code
+                if re.fullmatch(
+                    r"[A-Za-z0-9_.-]{1,80}",
+                    error_code,
+                )
+                else "unknown"
+            )
+
+            logger.error(
+                "Supabase Auth provider returned HTTP %s "
+                "(code=%s).",
+                status_code,
+                log_code,
+            )
 
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -257,6 +321,88 @@ class SupabaseAuthService:
                     "requested_role": role,
                 },
             },
+        )
+
+    async def register_development_account(
+        self,
+        email: str,
+        password: str,
+        full_name: str,
+        role: str,
+    ) -> dict[str, Any]:
+
+        if (
+            settings.APP_ENV != "development"
+            or not settings.DEV_AUTO_CONFIRM_SIGNUP
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Direct account creation is only enabled "
+                    "for configured development environments."
+                ),
+            )
+
+        return await self._request(
+            method="POST",
+            endpoint="/admin/users",
+            admin=True,
+            data={
+                "email": email,
+                "password": password,
+                "email_confirm": True,
+                "user_metadata": {
+                    "full_name": full_name,
+                    "requested_role": role,
+                },
+            },
+        )
+
+    @staticmethod
+    def signup_has_session(
+        auth_result: dict[str, Any],
+    ) -> bool:
+        session = auth_result.get("session")
+
+        if not isinstance(session, dict):
+            session = auth_result
+
+        access_token = session.get("access_token")
+        refresh_token = session.get("refresh_token")
+        user = session.get("user") or auth_result.get("user")
+
+        return (
+            isinstance(access_token, str)
+            and bool(access_token)
+            and isinstance(refresh_token, str)
+            and bool(refresh_token)
+            and isinstance(user, dict)
+        )
+
+    @staticmethod
+    def signup_has_new_identity(
+        auth_result: dict[str, Any],
+    ) -> bool:
+        user = auth_result.get("user")
+
+        if not isinstance(user, dict):
+            session = auth_result.get("session")
+            user = (
+                session.get("user")
+                if isinstance(session, dict)
+                else None
+            )
+
+        if not isinstance(user, dict):
+            return False
+
+        identities = user.get("identities")
+
+        return (
+            isinstance(identities, list)
+            and bool(identities)
+        ) or SupabaseAuthService.signup_has_session(
+            auth_result,
         )
 
     # ==========================================

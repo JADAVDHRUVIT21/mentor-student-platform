@@ -1,0 +1,2355 @@
+﻿
+========== src/components/editor/SnapshotPreviewDialog.tsx ==========
+
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import Editor from "@monaco-editor/react";
+import { AlertCircle, Copy, FileCode2, Loader2, Lock, RefreshCw } from "lucide-react";
+
+import { Dialog, DialogActions } from "../ui/Dialog";
+import { Button } from "../ui/Button";
+import { Badge } from "../ui/Badge";
+import { useCodeSnapshot } from "../../hooks/useCodeSnapshot";
+import {
+  configureMonaco,
+  registerMonacoThemes,
+  DEFAULT_MONACO_OPTIONS,
+  MONACO_THEMES,
+} from "../../config/monaco";
+import { EDITOR_LANGUAGE_CONFIG } from "../../types/collaboration";
+import type { EditorLanguage } from "../../types/collaboration";
+
+configureMonaco();
+
+export interface SnapshotPreviewDialogProps {
+  open: boolean;
+  onClose: () => void;
+  sessionId: string;
+  documentId: string;
+  snapshotId: string | null;
+  fileName: string;
+  language: EditorLanguage;
+  theme?: "light" | "dark";
+  canViewSnapshots: boolean;
+}
+
+const PREVIEW_OPTIONS = {
+  ...DEFAULT_MONACO_OPTIONS,
+  readOnly: true,
+  domReadOnly: true,
+  ariaLabel: "Read-only snapshot source code",
+  minimap: { enabled: false },
+  contextmenu: false,
+  quickSuggestions: false,
+  suggestOnTriggerCharacters: false,
+  parameterHints: { enabled: false },
+  renderValidationDecorations: "off" as const,
+  links: false,
+  dragAndDrop: false,
+  scrollBeyondLastLine: false,
+  wordWrap: "on" as const,
+};
+
+function PreviewLoading() {
+  return (
+    <div role="status" className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
+      <Loader2 aria-hidden="true" className="size-5 animate-spin motion-reduce:animate-none" />
+      Loading snapshot…
+    </div>
+  );
+}
+
+export function SnapshotPreviewDialog({
+  open,
+  onClose,
+  sessionId,
+  documentId,
+  snapshotId,
+  fileName,
+  language,
+  theme = "light",
+  canViewSnapshots,
+}: SnapshotPreviewDialogProps) {
+  const instanceId = useId();
+  const preview = useCodeSnapshot({
+    sessionId,
+    documentId,
+    snapshotId,
+    enabled: open,
+    canViewSnapshots,
+  });
+
+  const snapshot = preview.snapshot;
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
+  const copyGeneration = useRef(0);
+  const copying = useRef(false);
+  const canCopy = open && canViewSnapshots && preview.isReady &&
+    snapshot !== null && snapshot.id === snapshotId && snapshot.document_id === documentId;
+
+  useLayoutEffect(() => {
+    copyGeneration.current += 1;
+    copying.current = false;
+    setCopyStatus("idle");
+    return () => { copyGeneration.current += 1; };
+  }, [open, canViewSnapshots, sessionId, documentId, snapshotId, snapshot, canCopy]);
+
+  async function copyCode(): Promise<void> {
+    if (!canCopy || copying.current || !snapshot) return;
+    const generation = copyGeneration.current;
+    copying.current = true;
+    setCopyStatus("copying");
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard unavailable.");
+      }
+      await navigator.clipboard.writeText(snapshot.content);
+      if (generation === copyGeneration.current) setCopyStatus("copied");
+    } catch {
+      if (generation === copyGeneration.current) setCopyStatus("error");
+    } finally {
+      if (generation === copyGeneration.current) copying.current = false;
+    }
+  }
+
+  const languageConfig = EDITOR_LANGUAGE_CONFIG[language];
+  const modelPath = `snapshot-preview://history/${encodeURIComponent(instanceId)}/${encodeURIComponent(documentId)}/${encodeURIComponent(snapshotId ?? "none")}/${encodeURIComponent(fileName)}`;
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Snapshot preview"
+      description="View a historical version of your source code."
+      size="2xl"
+      footer={
+        <DialogActions>
+          <Button variant="outline" leftIcon={<Copy />} disabled={!canCopy || copyStatus === "copying"}
+            onClick={() => { void copyCode(); }}>
+            {copyStatus === "copying" ? "Copying…" : "Copy code"}
+          </Button>
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+        </DialogActions>
+      }
+    >
+      <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface-secondary/50 p-4">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
+            <FileCode2 aria-hidden="true" className="size-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="break-all text-sm font-semibold text-foreground">{fileName}</p>
+            {snapshot && (
+              <p className="text-xs text-muted-foreground">
+                Revision {snapshot.revision} · Version {snapshot.version}
+              </p>
+            )}
+          </div>
+          {snapshot && <Badge variant="secondary">{snapshot.snapshot_type}</Badge>}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Lock aria-hidden="true" className="size-4 shrink-0" />
+          Read-only historical version
+        </div>
+        {!preview.canLoad ? (
+          <p role="status" className="rounded-xl border border-border p-4 text-sm text-muted-foreground">
+            {canViewSnapshots ? "Snapshot preview is unavailable." : "You do not have permission to view snapshots."}
+          </p>
+        ) : preview.isLoading ? (
+          <PreviewLoading />
+        ) : preview.error ? (
+          <div className="space-y-3 rounded-xl border border-danger/20 bg-danger-soft p-4">
+            <p role="alert" className="flex items-start gap-2 break-words text-sm text-danger">
+              <AlertCircle aria-hidden="true" className="size-5 shrink-0" />
+              <span className="min-w-0">{preview.error}</span>
+            </p>
+            <Button variant="outline" size="sm" leftIcon={<RefreshCw />} onClick={preview.refresh}>Retry</Button>
+          </div>
+        ) : canCopy && snapshot ? (
+          <>
+            {copyStatus === "copied" && <p role="status" className="text-sm text-success">Source code copied.</p>}
+            {copyStatus === "error" && <p role="alert" className="text-sm text-danger">Unable to copy source code. Select and copy the code manually.</p>}
+            <div className="h-[clamp(220px,48dvh,560px)] min-w-0 overflow-hidden rounded-xl border border-border">
+              <Editor
+                key={modelPath}
+                path={modelPath}
+                height="100%"
+                width="100%"
+                language={languageConfig.monacoLanguage}
+                value={preview.content}
+                theme={theme === "dark" ? MONACO_THEMES.DARK : MONACO_THEMES.LIGHT}
+                options={PREVIEW_OPTIONS}
+                beforeMount={() => registerMonacoThemes()}
+                loading={<PreviewLoading />}
+                keepCurrentModel={false}
+                saveViewState={false}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+              <span>{languageConfig.label} · UTF-8</span>
+              <span>{snapshot.line_count} lines · {snapshot.character_count} characters</span>
+            </div>
+          </>
+        ) : (
+          <p role="status" className="text-sm text-muted-foreground">Snapshot source code is unavailable.</p>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+export default SnapshotPreviewDialog;
+
+========== src/hooks/useCodeSnapshot.ts ==========
+
+
+import {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
+
+import { getCodeSnapshot } from "../api/collaboration";
+
+import type {
+  CodeSnapshotDetailResponse,
+} from "../types/collaboration";
+
+/* ==========================================
+   Hook Options
+========================================== */
+
+export interface UseCodeSnapshotOptions {
+  sessionId: string;
+
+  documentId: string;
+
+  snapshotId: string | null;
+
+  enabled: boolean;
+
+  canViewSnapshots: boolean;
+}
+
+/* ==========================================
+   Request State
+========================================== */
+
+interface SnapshotRequestState {
+  key: string;
+
+  data: CodeSnapshotDetailResponse | null;
+
+  error: string | null;
+
+  isLoading: boolean;
+}
+
+/* ==========================================
+   Error Handling
+========================================== */
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error && error.message
+    ? error.message
+    : "Unable to load snapshot source code.";
+}
+
+/* ==========================================
+   Snapshot Detail Hook
+========================================== */
+
+export function useCodeSnapshot({
+  sessionId,
+  documentId,
+  snapshotId,
+  enabled,
+  canViewSnapshots,
+}: UseCodeSnapshotOptions) {
+  /* ========================================
+     Request State
+  ======================================== */
+
+  const [request, setRequest] =
+    useState<SnapshotRequestState | null>(null);
+
+  const [refreshVersion, setRefreshVersion] =
+    useState(0);
+
+  /* ========================================
+     Permission and Availability
+  ======================================== */
+
+  const canLoad = Boolean(
+    enabled &&
+      canViewSnapshots &&
+      sessionId &&
+      documentId &&
+      snapshotId,
+  );
+
+  /* ========================================
+     Request Identity
+  ======================================== */
+
+  const key = JSON.stringify([
+    sessionId,
+    documentId,
+    snapshotId,
+    refreshVersion,
+    canLoad,
+  ]);
+
+  const current =
+    canLoad && request?.key === key
+      ? request
+      : null;
+
+  const snapshot = current?.data ?? null;
+
+  /* ========================================
+     Fetch Snapshot Details
+  ======================================== */
+
+  useEffect(() => {
+    if (!canLoad || !snapshotId) {
+      setRequest(null);
+
+      return;
+    }
+
+    const controller = new AbortController();
+
+    let active = true;
+
+    setRequest({
+      key,
+      data: null,
+      error: null,
+      isLoading: true,
+    });
+
+    async function loadSnapshot(
+      selectedSnapshotId: string,
+    ): Promise<void> {
+      try {
+        const response = await getCodeSnapshot(
+          sessionId,
+          selectedSnapshotId,
+          {
+            signal: controller.signal,
+          },
+        );
+
+        /* Ignore cancelled or outdated requests. */
+
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+
+        /* Validate snapshot identity. */
+
+        if (
+          !response ||
+          response.id !== selectedSnapshotId
+        ) {
+          throw new Error(
+            "Snapshot ID mismatch.",
+          );
+        }
+
+        /* Prevent cross-document previews. */
+
+        if (response.document_id !== documentId) {
+          throw new Error(
+            "Snapshot document mismatch.",
+          );
+        }
+
+        /* Validate source code availability. */
+
+        if (typeof response.content !== "string") {
+          throw new Error(
+            "Invalid snapshot source code.",
+          );
+        }
+
+        /* Store validated snapshot. */
+
+        setRequest({
+          key,
+          data: response,
+          error: null,
+          isLoading: false,
+        });
+      } catch (error) {
+        if (!active || controller.signal.aborted) {
+          return;
+        }
+
+        setRequest({
+          key,
+          data: null,
+          error: getErrorMessage(error),
+          isLoading: false,
+        });
+      }
+    }
+
+    void loadSnapshot(snapshotId);
+
+    /* ======================================
+       Request Cleanup
+    ====================================== */
+
+    return () => {
+      active = false;
+
+      controller.abort();
+    };
+  }, [
+    canLoad,
+    key,
+    sessionId,
+    documentId,
+    snapshotId,
+  ]);
+
+  /* ========================================
+     Refresh Snapshot
+  ======================================== */
+
+  const refresh = useCallback(() => {
+    if (!canLoad) {
+      return;
+    }
+
+    setRefreshVersion(
+      (previous) => previous + 1,
+    );
+  }, [canLoad]);
+
+  /* ========================================
+     Derived State
+  ======================================== */
+
+  const isLoading =
+    canLoad &&
+    (current === null || current.isLoading);
+
+  const error = current?.error ?? null;
+
+  const isReady =
+    canLoad &&
+    snapshot !== null &&
+    !isLoading &&
+    error === null;
+
+  /* ========================================
+     Public Hook Interface
+  ======================================== */
+
+  return {
+    snapshot,
+
+    content: snapshot?.content ?? "",
+
+    isLoading,
+
+    isReady,
+
+    error,
+
+    canLoad,
+
+    refresh,
+  };
+}
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default useCodeSnapshot;
+
+========== src/hooks/useCodeSnapshot.test.ts ==========
+
+
+import {
+  act,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
+
+import {
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { getCodeSnapshot } from "../api/collaboration";
+
+import {
+  useCodeSnapshot,
+} from "./useCodeSnapshot";
+
+import type {
+  UseCodeSnapshotOptions,
+} from "./useCodeSnapshot";
+
+import type {
+  CodeSnapshotDetailResponse,
+} from "../types/collaboration";
+
+/* ==========================================
+   API Mock
+========================================== */
+
+vi.mock("../api/collaboration", () => ({
+  getCodeSnapshot: vi.fn(),
+}));
+
+const mockGetCodeSnapshot =
+  vi.mocked(getCodeSnapshot);
+
+/* ==========================================
+   Test Constants
+========================================== */
+
+const SESSION_ID =
+  "11111111-1111-4111-8111-111111111111";
+
+const DOCUMENT_ID =
+  "22222222-2222-4222-8222-222222222222";
+
+const SNAPSHOT_ID =
+  "33333333-3333-4333-8333-333333333333";
+
+const SECOND_SNAPSHOT_ID =
+  "44444444-4444-4444-8444-444444444444";
+
+const SECOND_DOCUMENT_ID =
+  "55555555-5555-4555-8555-555555555555";
+
+/* ==========================================
+   Test Fixtures
+========================================== */
+
+function createOptions(
+  overrides: Partial<UseCodeSnapshotOptions> = {},
+): UseCodeSnapshotOptions {
+  return {
+    sessionId: SESSION_ID,
+    documentId: DOCUMENT_ID,
+    snapshotId: SNAPSHOT_ID,
+    enabled: true,
+    canViewSnapshots: true,
+    ...overrides,
+  };
+}
+
+function createSnapshot(
+  overrides: Partial<CodeSnapshotDetailResponse> = {},
+): CodeSnapshotDetailResponse {
+  const content = 'print("Hello, world!")';
+
+  return {
+    id: SNAPSHOT_ID,
+    document_id: DOCUMENT_ID,
+    snapshot_type: "manual",
+    version: 1,
+    revision: 10,
+    sequence: 20,
+    update_format: "yjs-v1",
+    checksum: "a".repeat(64),
+    created_by: null,
+    created_at: "2026-12-19T10:00:00Z",
+    character_count: content.length,
+    line_count: 1,
+    content_size_bytes: content.length,
+    crdt_state_size_bytes: 128,
+    state_vector_size_bytes: 16,
+    content,
+    ...overrides,
+  };
+}
+
+/* ==========================================
+   Deferred Promise Helper
+========================================== */
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+
+  const promise = new Promise<T>(
+    (resolvePromise, rejectPromise) => {
+      resolve = resolvePromise;
+      reject = rejectPromise;
+    },
+  );
+
+  return {
+    promise,
+    resolve,
+    reject,
+  };
+}
+
+/* ==========================================
+   Snapshot Detail Hook Tests
+========================================== */
+
+describe("useCodeSnapshot", () => {
+  beforeEach(() => {
+    mockGetCodeSnapshot.mockReset();
+
+    mockGetCodeSnapshot.mockResolvedValue(
+      createSnapshot(),
+    );
+  });
+
+  /* ========================================
+     Initial Request
+  ======================================== */
+
+  it("fetches the selected snapshot", async () => {
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    expect(mockGetCodeSnapshot).toHaveBeenCalledWith(
+      SESSION_ID,
+      SNAPSHOT_ID,
+      {
+        signal: expect.any(AbortSignal),
+      },
+    );
+
+    expect(result.current.snapshot).toEqual(
+      createSnapshot(),
+    );
+
+    expect(result.current.content).toBe(
+      'print("Hello, world!")',
+    );
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.canLoad).toBe(true);
+  });
+
+  /* ========================================
+     Permissions and Availability
+  ======================================== */
+
+  const unavailableCases: Array<{
+    name: string;
+    overrides: Partial<UseCodeSnapshotOptions>;
+  }> = [
+    {
+      name: "disabled hook",
+      overrides: { enabled: false },
+    },
+    {
+      name: "missing viewing permission",
+      overrides: { canViewSnapshots: false },
+    },
+    {
+      name: "missing session ID",
+      overrides: { sessionId: "" },
+    },
+    {
+      name: "missing document ID",
+      overrides: { documentId: "" },
+    },
+    {
+      name: "null snapshot ID",
+      overrides: { snapshotId: null },
+    },
+    {
+      name: "empty snapshot ID",
+      overrides: { snapshotId: "" },
+    },
+  ];
+
+  it.each(unavailableCases)(
+    "does not fetch with $name",
+    ({ overrides }) => {
+      const { result } = renderHook(() =>
+        useCodeSnapshot(createOptions(overrides)),
+      );
+
+      expect(mockGetCodeSnapshot).not.toHaveBeenCalled();
+
+      expect(result.current.canLoad).toBe(false);
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.isReady).toBe(false);
+      expect(result.current.snapshot).toBeNull();
+      expect(result.current.content).toBe("");
+      expect(result.current.error).toBeNull();
+    },
+  );
+
+  /* ========================================
+     Loading State
+  ======================================== */
+
+  it("exposes loading state while fetching", async () => {
+    const request =
+      deferred<CodeSnapshotDetailResponse>();
+
+    mockGetCodeSnapshot.mockReturnValueOnce(
+      request.promise,
+    );
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.isReady).toBe(false);
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.content).toBe("");
+
+    await act(async () => {
+      request.resolve(createSnapshot());
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isReady).toBe(true);
+  });
+
+  /* ========================================
+     Empty Source Code
+  ======================================== */
+
+  it("supports snapshots with empty source code", async () => {
+    mockGetCodeSnapshot.mockResolvedValueOnce(
+      createSnapshot({
+        content: "",
+        character_count: 0,
+        content_size_bytes: 0,
+      }),
+    );
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    expect(result.current.content).toBe("");
+    expect(result.current.snapshot).not.toBeNull();
+  });
+
+  /* ========================================
+     Snapshot Selection
+  ======================================== */
+
+  it("fetches a newly selected snapshot", async () => {
+    const { result, rerender } = renderHook(
+      (options: UseCodeSnapshotOptions) =>
+        useCodeSnapshot(options),
+      {
+        initialProps: createOptions(),
+      },
+    );
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    mockGetCodeSnapshot.mockResolvedValueOnce(
+      createSnapshot({
+        id: SECOND_SNAPSHOT_ID,
+        revision: 20,
+        content: "print(20)",
+      }),
+    );
+
+    rerender(
+      createOptions({
+        snapshotId: SECOND_SNAPSHOT_ID,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.snapshot?.id).toBe(
+        SECOND_SNAPSHOT_ID,
+      );
+    });
+
+    expect(result.current.content).toBe("print(20)");
+    expect(mockGetCodeSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  /* ========================================
+     Response Validation
+  ======================================== */
+
+  it("rejects a mismatched snapshot ID", async () => {
+    mockGetCodeSnapshot.mockResolvedValueOnce(
+      createSnapshot({
+        id: SECOND_SNAPSHOT_ID,
+      }),
+    );
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).toBe(
+        "Snapshot ID mismatch.",
+      );
+    });
+
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.isReady).toBe(false);
+  });
+
+  it("rejects a cross-document snapshot", async () => {
+    mockGetCodeSnapshot.mockResolvedValueOnce(
+      createSnapshot({
+        document_id: SECOND_DOCUMENT_ID,
+      }),
+    );
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).toBe(
+        "Snapshot document mismatch.",
+      );
+    });
+
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.content).toBe("");
+    expect(result.current.isReady).toBe(false);
+  });
+
+  it("rejects invalid source code", async () => {
+    mockGetCodeSnapshot.mockResolvedValueOnce({
+      ...createSnapshot(),
+      content: null,
+    } as unknown as CodeSnapshotDetailResponse);
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).toBe(
+        "Invalid snapshot source code.",
+      );
+    });
+
+    expect(result.current.isReady).toBe(false);
+    expect(result.current.snapshot).toBeNull();
+  });
+
+  it("rejects an empty API response", async () => {
+    mockGetCodeSnapshot.mockResolvedValueOnce(
+      null as unknown as CodeSnapshotDetailResponse,
+    );
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).toBe(
+        "Snapshot ID mismatch.",
+      );
+    });
+  });
+
+  /* ========================================
+     Error Handling
+  ======================================== */
+
+  it("exposes API errors", async () => {
+    mockGetCodeSnapshot.mockRejectedValueOnce(
+      new Error("Snapshot not found."),
+    );
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).toBe(
+        "Snapshot not found.",
+      );
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isReady).toBe(false);
+    expect(result.current.snapshot).toBeNull();
+  });
+
+  it("provides a fallback for unknown errors", async () => {
+    mockGetCodeSnapshot.mockRejectedValueOnce(
+      "Unknown failure",
+    );
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).toBe(
+        "Unable to load snapshot source code.",
+      );
+    });
+  });
+
+  /* ========================================
+     Refresh and Retry
+  ======================================== */
+
+  it("refreshes the current snapshot", async () => {
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    act(() => {
+      result.current.refresh();
+    });
+
+    await waitFor(() => {
+      expect(mockGetCodeSnapshot).toHaveBeenCalledTimes(2);
+      expect(result.current.isReady).toBe(true);
+    });
+  });
+
+  it("recovers after a failed request", async () => {
+    mockGetCodeSnapshot.mockRejectedValueOnce(
+      new Error("Network error."),
+    );
+
+    const { result } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    await waitFor(() => {
+      expect(result.current.error).toBe(
+        "Network error.",
+      );
+    });
+
+    act(() => {
+      result.current.refresh();
+    });
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.snapshot).not.toBeNull();
+  });
+
+  it("does not refresh without permission", () => {
+    const { result } = renderHook(() =>
+      useCodeSnapshot(
+        createOptions({
+          canViewSnapshots: false,
+        }),
+      ),
+    );
+
+    act(() => {
+      result.current.refresh();
+    });
+
+    expect(mockGetCodeSnapshot).not.toHaveBeenCalled();
+  });
+
+  /* ========================================
+     Request Cancellation
+  ======================================== */
+
+  it("aborts the request on unmount", () => {
+    const request =
+      deferred<CodeSnapshotDetailResponse>();
+
+    mockGetCodeSnapshot.mockReturnValueOnce(
+      request.promise,
+    );
+
+    const { unmount } = renderHook(() =>
+      useCodeSnapshot(createOptions()),
+    );
+
+    const signal =
+      mockGetCodeSnapshot.mock.calls[0][2]?.signal;
+
+    expect(signal?.aborted).toBe(false);
+
+    unmount();
+
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("aborts the previous snapshot request", async () => {
+    const request =
+      deferred<CodeSnapshotDetailResponse>();
+
+    mockGetCodeSnapshot.mockReturnValueOnce(
+      request.promise,
+    );
+
+    const { result, rerender } = renderHook(
+      (options: UseCodeSnapshotOptions) =>
+        useCodeSnapshot(options),
+      {
+        initialProps: createOptions(),
+      },
+    );
+
+    const previousSignal =
+      mockGetCodeSnapshot.mock.calls[0][2]?.signal;
+
+    mockGetCodeSnapshot.mockResolvedValueOnce(
+      createSnapshot({
+        id: SECOND_SNAPSHOT_ID,
+      }),
+    );
+
+    rerender(
+      createOptions({
+        snapshotId: SECOND_SNAPSHOT_ID,
+      }),
+    );
+
+    expect(previousSignal?.aborted).toBe(true);
+
+    await waitFor(() => {
+      expect(result.current.snapshot?.id).toBe(
+        SECOND_SNAPSHOT_ID,
+      );
+    });
+  });
+
+  /* ========================================
+     Stale Response Protection
+  ======================================== */
+
+  it("ignores a late response from an old snapshot", async () => {
+    const oldRequest =
+      deferred<CodeSnapshotDetailResponse>();
+
+    mockGetCodeSnapshot.mockReturnValueOnce(
+      oldRequest.promise,
+    );
+
+    const { result, rerender } = renderHook(
+      (options: UseCodeSnapshotOptions) =>
+        useCodeSnapshot(options),
+      {
+        initialProps: createOptions(),
+      },
+    );
+
+    mockGetCodeSnapshot.mockResolvedValueOnce(
+      createSnapshot({
+        id: SECOND_SNAPSHOT_ID,
+        content: "new snapshot",
+      }),
+    );
+
+    rerender(
+      createOptions({
+        snapshotId: SECOND_SNAPSHOT_ID,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.content).toBe(
+        "new snapshot",
+      );
+    });
+
+    await act(async () => {
+      oldRequest.resolve(
+        createSnapshot({
+          content: "old snapshot",
+        }),
+      );
+    });
+
+    expect(result.current.content).toBe(
+      "new snapshot",
+    );
+
+    expect(result.current.snapshot?.id).toBe(
+      SECOND_SNAPSHOT_ID,
+    );
+  });
+
+  it("ignores errors from cancelled requests", async () => {
+    const oldRequest =
+      deferred<CodeSnapshotDetailResponse>();
+
+    mockGetCodeSnapshot.mockReturnValueOnce(
+      oldRequest.promise,
+    );
+
+    const { result, rerender } = renderHook(
+      (options: UseCodeSnapshotOptions) =>
+        useCodeSnapshot(options),
+      {
+        initialProps: createOptions(),
+      },
+    );
+
+    mockGetCodeSnapshot.mockResolvedValueOnce(
+      createSnapshot({
+        id: SECOND_SNAPSHOT_ID,
+      }),
+    );
+
+    rerender(
+      createOptions({
+        snapshotId: SECOND_SNAPSHOT_ID,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    await act(async () => {
+      oldRequest.reject(
+        new Error("Cancelled request failed."),
+      );
+    });
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.isReady).toBe(true);
+  });
+
+  /* ========================================
+     Permission Revocation
+  ======================================== */
+
+  it("clears loaded content when permission is revoked", async () => {
+    const { result, rerender } = renderHook(
+      (options: UseCodeSnapshotOptions) =>
+        useCodeSnapshot(options),
+      {
+        initialProps: createOptions(),
+      },
+    );
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    rerender(
+      createOptions({
+        canViewSnapshots: false,
+      }),
+    );
+
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.content).toBe("");
+    expect(result.current.canLoad).toBe(false);
+    expect(result.current.isReady).toBe(false);
+  });
+
+  it("cancels pending requests when permission is revoked", async () => {
+    const request =
+      deferred<CodeSnapshotDetailResponse>();
+
+    mockGetCodeSnapshot.mockReturnValueOnce(
+      request.promise,
+    );
+
+    const { result, rerender } = renderHook(
+      (options: UseCodeSnapshotOptions) =>
+        useCodeSnapshot(options),
+      {
+        initialProps: createOptions(),
+      },
+    );
+
+    const signal =
+      mockGetCodeSnapshot.mock.calls[0][2]?.signal;
+
+    rerender(
+      createOptions({
+        canViewSnapshots: false,
+      }),
+    );
+
+    expect(signal?.aborted).toBe(true);
+
+    await act(async () => {
+      request.resolve(createSnapshot());
+    });
+
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.content).toBe("");
+    expect(result.current.isReady).toBe(false);
+  });
+
+  /* ========================================
+     Dialog Lifecycle
+  ======================================== */
+
+  it("clears snapshot content when disabled", async () => {
+    const { result, rerender } = renderHook(
+      (options: UseCodeSnapshotOptions) =>
+        useCodeSnapshot(options),
+      {
+        initialProps: createOptions(),
+      },
+    );
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    rerender(
+      createOptions({
+        enabled: false,
+      }),
+    );
+
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.content).toBe("");
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it("fetches again when re-enabled", async () => {
+    const { result, rerender } = renderHook(
+      (options: UseCodeSnapshotOptions) =>
+        useCodeSnapshot(options),
+      {
+        initialProps: createOptions({
+          enabled: false,
+        }),
+      },
+    );
+
+    expect(mockGetCodeSnapshot).not.toHaveBeenCalled();
+
+    rerender(createOptions());
+
+    await waitFor(() => {
+      expect(result.current.isReady).toBe(true);
+    });
+
+    expect(mockGetCodeSnapshot).toHaveBeenCalledTimes(1);
+  });
+});
+
+========== src/components/ui/Dialog.tsx ==========
+
+
+import {
+  useEffect,
+  useId,
+  useRef,
+} from "react";
+
+import type {
+  HTMLAttributes,
+  ReactNode,
+} from "react";
+
+import { createPortal } from "react-dom";
+
+import {
+  X,
+  AlertTriangle,
+} from "lucide-react";
+
+import { cn } from "../../utils/cn";
+
+import { Button } from "./Button";
+
+/* ==========================================
+   Dialog Types
+========================================== */
+
+export type DialogSize =
+  | "sm"
+  | "md"
+  | "lg"
+  | "xl"
+  | "2xl"
+  | "full";
+
+export type DialogCloseReason =
+  | "escape"
+  | "backdrop"
+  | "close-button"
+  | "native-close";
+
+/* ==========================================
+   Dialog Properties
+========================================== */
+
+export interface DialogProps {
+  open: boolean;
+
+  onClose: (
+    reason: DialogCloseReason,
+  ) => void;
+
+  children: ReactNode;
+
+  title: string;
+
+  description?: string;
+
+  size?: DialogSize;
+
+  footer?: ReactNode;
+
+  showCloseButton?: boolean;
+
+  closeOnEscape?: boolean;
+
+  closeOnBackdrop?: boolean;
+
+  isBusy?: boolean;
+
+  className?: string;
+
+  contentClassName?: string;
+}
+
+/* ==========================================
+   Dialog Size Styles
+========================================== */
+
+const SIZE_STYLES: Record<
+  DialogSize,
+  string
+> = {
+  sm: "max-w-sm",
+
+  md: "max-w-lg",
+
+  lg: "max-w-2xl",
+
+  xl: "max-w-4xl",
+
+  "2xl": "max-w-6xl",
+
+  full: "max-w-[calc(100%-2rem)]",
+};
+
+/* ==========================================
+   Shared Scroll Lock
+========================================== */
+
+let scrollLockCount = 0;
+
+let previousBodyOverflow = "";
+
+function lockBodyScroll(): () => void {
+  if (scrollLockCount === 0) {
+    previousBodyOverflow =
+      document.body.style.overflow;
+
+    document.body.style.overflow =
+      "hidden";
+  }
+
+  scrollLockCount += 1;
+
+  let released = false;
+
+  return () => {
+    if (released) {
+      return;
+    }
+
+    released = true;
+
+    scrollLockCount = Math.max(
+      0,
+      scrollLockCount - 1,
+    );
+
+    if (scrollLockCount === 0) {
+      document.body.style.overflow =
+        previousBodyOverflow;
+    }
+  };
+}
+
+/* ==========================================
+   Dialog Component
+========================================== */
+
+export function Dialog({
+  open,
+  onClose,
+  children,
+
+  title,
+  description,
+
+  size = "md",
+
+  footer,
+
+  showCloseButton = true,
+
+  closeOnEscape = true,
+  closeOnBackdrop = true,
+
+  isBusy = false,
+
+  className,
+  contentClassName,
+}: DialogProps) {
+  const dialogRef =
+    useRef<HTMLDialogElement>(null);
+
+  const titleId = useId();
+
+  const descriptionId = useId();
+
+  const backdropPointerDown =
+    useRef(false);
+
+  /* ==========================================
+     Native Dialog Lifecycle
+  ========================================== */
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+
+    if (!dialog || !open) {
+      return;
+    }
+
+    const previouslyFocused =
+      document.activeElement;
+
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+
+    const unlockScroll =
+      lockBodyScroll();
+
+    return () => {
+      if (dialog.open) {
+        dialog.close();
+      }
+
+      unlockScroll();
+
+      if (
+        previouslyFocused instanceof HTMLElement &&
+        previouslyFocused.isConnected &&
+        !previouslyFocused.closest("[inert]")
+      ) {
+        previouslyFocused.focus({
+          preventScroll: true,
+        });
+      }
+    };
+  }, [open]);
+
+  /* ==========================================
+     Close Request
+  ========================================== */
+
+  function requestClose(
+    reason: DialogCloseReason,
+  ): void {
+    if (!isBusy) {
+      onClose(reason);
+    }
+  }
+
+  /* ==========================================
+     Browser Environment Guard
+  ========================================== */
+
+  if (
+    typeof document === "undefined" ||
+    !open
+  ) {
+    return null;
+  }
+
+  /* ==========================================
+     Render Dialog
+  ========================================== */
+
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      aria-describedby={
+        description
+          ? descriptionId
+          : undefined
+      }
+      aria-modal="true"
+      aria-busy={isBusy || undefined}
+      onCancel={(event) => {
+        event.preventDefault();
+
+        if (closeOnEscape) {
+          requestClose("escape");
+        }
+      }}
+      onClose={(event) => {
+        // Ignore queued close events from
+        // effect cleanup or StrictMode.
+        if (
+          open &&
+          !event.currentTarget.open
+        ) {
+          onClose("native-close");
+        }
+      }}
+      onPointerDown={(event) => {
+        backdropPointerDown.current =
+          event.target === event.currentTarget;
+      }}
+      onPointerCancel={() => {
+        backdropPointerDown.current = false;
+      }}
+      onClick={(event) => {
+        const startedOnBackdrop =
+          backdropPointerDown.current;
+
+        backdropPointerDown.current = false;
+
+        if (
+          closeOnBackdrop &&
+          startedOnBackdrop &&
+          event.target === event.currentTarget
+        ) {
+          requestClose("backdrop");
+        }
+      }}
+      className={cn(
+        "fixed inset-0 m-auto",
+        "w-[calc(100%-2rem)]",
+
+        "max-h-[calc(100dvh-2rem)]",
+
+        "overflow-hidden p-0",
+        "rounded-window",
+
+        "border border-border",
+        "bg-surface text-foreground",
+
+        "shadow-floating",
+
+        "backdrop:bg-black/45",
+        "backdrop:backdrop-blur-sm",
+
+        "open:animate-scale-in",
+        "motion-reduce:animate-none",
+
+        SIZE_STYLES[size],
+
+        className,
+      )}
+    >
+      <div
+        className="
+          flex max-h-[calc(100dvh-2rem)]
+          min-w-0 flex-col
+        "
+      >
+        {/* Dialog Header */}
+
+        <div
+          className="
+            flex shrink-0 items-start
+            justify-between gap-4
+            border-b border-border
+            px-5 py-4 sm:px-6 sm:py-5
+          "
+        >
+          <div className="min-w-0 flex-1">
+            <h2
+              id={titleId}
+              className="
+                break-words text-lg
+                font-semibold tracking-tight
+                text-foreground sm:text-xl
+              "
+            >
+              {title}
+            </h2>
+
+            {description && (
+              <p
+                id={descriptionId}
+                className="
+                  mt-1.5 text-sm
+                  leading-relaxed
+                  text-muted-foreground
+                "
+              >
+                {description}
+              </p>
+            )}
+          </div>
+
+          {/* Close Button */}
+
+          {showCloseButton && (
+            <button
+              type="button"
+              disabled={isBusy}
+              aria-label="Close dialog"
+              title="Close dialog"
+              onClick={() => {
+                requestClose("close-button");
+              }}
+              className={cn(
+                "flex size-9 shrink-0",
+                "items-center justify-center",
+                "rounded-full",
+
+                "bg-surface-secondary",
+                "text-muted-foreground",
+
+                "transition-smooth",
+
+                "enabled:hover:bg-surface-hover",
+                "enabled:hover:text-foreground",
+
+                "focus-visible:outline-none",
+                "focus-visible:ring-2",
+                "focus-visible:ring-ring",
+
+                "disabled:cursor-not-allowed",
+                "disabled:opacity-50",
+              )}
+            >
+              <X
+                aria-hidden="true"
+                className="size-4"
+              />
+            </button>
+          )}
+        </div>
+
+        {/* Scrollable Dialog Content */}
+
+        <div
+          className={cn(
+            "min-h-0 min-w-0 flex-1",
+            "overflow-y-auto overscroll-contain",
+            "px-5 py-5 sm:px-6",
+
+            contentClassName,
+          )}
+        >
+          {children}
+        </div>
+
+        {/* Dialog Footer */}
+
+        {footer != null && (
+          <div
+            className="
+              shrink-0 border-t border-border
+              bg-surface-secondary/40
+              px-5 py-4 sm:px-6
+            "
+          >
+            {footer}
+          </div>
+        )}
+      </div>
+    </dialog>,
+
+    document.body,
+  );
+}
+
+/* ==========================================
+   Dialog Actions
+========================================== */
+
+export interface DialogActionsProps
+  extends HTMLAttributes<HTMLDivElement> {
+  align?: "start" | "center" | "end" | "between";
+
+  stackedOnMobile?: boolean;
+}
+
+const ACTION_ALIGNMENT = {
+  start: "justify-start",
+
+  center: "justify-center",
+
+  end: "justify-end",
+
+  between: "justify-between",
+} as const;
+
+export function DialogActions({
+  children,
+
+  align = "end",
+
+  stackedOnMobile = true,
+
+  className,
+
+  ...props
+}: DialogActionsProps) {
+  return (
+    <div
+      {...props}
+      className={cn(
+        "flex w-full min-w-0 gap-3",
+
+        stackedOnMobile
+          ? [
+              "flex-col-reverse",
+              "sm:flex-row sm:items-center",
+              "[&>button]:w-full",
+              "sm:[&>button]:w-auto",
+            ]
+          : "flex-row flex-wrap items-center",
+
+        ACTION_ALIGNMENT[align],
+
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/* ==========================================
+   Confirmation Dialog Properties
+========================================== */
+
+export interface ConfirmDialogProps {
+  open: boolean;
+
+  onClose: () => void;
+
+  onConfirm: () => void;
+
+  title: string;
+
+  description: string;
+
+  confirmText?: string;
+
+  cancelText?: string;
+
+  loadingText?: string;
+
+  destructive?: boolean;
+
+  isLoading?: boolean;
+
+  error?: string;
+}
+
+/* ==========================================
+   Confirmation Dialog
+========================================== */
+
+export function ConfirmDialog({
+  open,
+  onClose,
+  onConfirm,
+
+  title,
+  description,
+
+  confirmText = "Confirm",
+  cancelText = "Cancel",
+  loadingText = "Please wait...",
+
+  destructive = false,
+
+  isLoading = false,
+
+  error,
+}: ConfirmDialogProps) {
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={title}
+      description={description}
+      size="sm"
+      showCloseButton={false}
+      closeOnBackdrop={false}
+      closeOnEscape={!isLoading}
+      isBusy={isLoading}
+      footer={
+        <DialogActions>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={isLoading}
+            autoFocus
+            onClick={onClose}
+          >
+            {cancelText}
+          </Button>
+
+          <Button
+            type="button"
+            variant={
+              destructive
+                ? "destructive"
+                : "primary"
+            }
+            isLoading={isLoading}
+            loadingText={loadingText}
+            onClick={onConfirm}
+          >
+            {confirmText}
+          </Button>
+        </DialogActions>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {destructive && (
+          <div
+            className="
+              flex items-start gap-3
+              rounded-control
+              border border-danger/20
+              bg-danger-soft p-3
+              text-danger
+            "
+          >
+            <AlertTriangle
+              aria-hidden="true"
+              className="mt-0.5 size-5 shrink-0"
+            />
+
+            <p className="text-sm leading-relaxed">
+              Please confirm that you want to
+              proceed with this action.
+            </p>
+          </div>
+        )}
+
+        {!destructive && !error && (
+          <p className="text-sm text-muted-foreground">
+            Select Confirm to continue or Cancel
+            to return.
+          </p>
+        )}
+
+        {error && (
+          <p
+            role="alert"
+            className="
+              rounded-control
+              border border-danger/20
+              bg-danger-soft p-3
+              text-sm leading-relaxed
+              text-danger
+            "
+          >
+            {error}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default Dialog;
+
+========== src/config/monaco.ts ==========
+
+
+import * as monaco from "monaco-editor";
+
+import { loader } from "@monaco-editor/react";
+
+import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
+
+import TypeScriptWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
+
+/* ==========================================
+   Monaco Editor Environment
+========================================== */
+
+interface MonacoWorkerEnvironment {
+  getWorker(
+    moduleId: string,
+    label: string,
+  ): Worker;
+}
+
+type MonacoGlobalScope = typeof globalThis & {
+  MonacoEnvironment?: MonacoWorkerEnvironment;
+};
+
+/* ==========================================
+   Configuration State
+========================================== */
+
+let isConfigured = false;
+
+/* ==========================================
+   Configure Monaco Web Workers
+========================================== */
+
+export function configureMonaco(): void {
+  if (isConfigured) {
+    return;
+  }
+
+  const scope =
+    globalThis as MonacoGlobalScope;
+
+  scope.MonacoEnvironment = {
+    getWorker(
+      _moduleId: string,
+      label: string,
+    ): Worker {
+      switch (label) {
+        case "typescript":
+        case "javascript":
+          return new TypeScriptWorker();
+
+        default:
+          return new EditorWorker();
+      }
+    },
+  };
+
+  /* ========================================
+     Use Locally Installed Monaco
+  ======================================== */
+
+  loader.config({
+    monaco,
+  });
+
+  isConfigured = true;
+}
+
+/* ==========================================
+   Configuration Status
+========================================== */
+
+export function isMonacoConfigured(): boolean {
+  return isConfigured;
+}
+
+/* ==========================================
+   Monaco Editor Themes
+========================================== */
+
+export const MONACO_THEMES = Object.freeze({
+  LIGHT: "mentor-student-light",
+
+  DARK: "mentor-student-dark",
+} as const);
+
+/* ==========================================
+   Register Custom Editor Themes
+========================================== */
+
+export function registerMonacoThemes(): void {
+  monaco.editor.defineTheme(
+    MONACO_THEMES.LIGHT,
+    {
+      base: "vs",
+
+      inherit: true,
+
+      rules: [],
+
+      colors: {
+        "editor.background": "#FFFFFF",
+
+        "editor.foreground": "#1F2937",
+
+        "editorLineNumber.foreground":
+          "#9CA3AF",
+
+        "editorLineNumber.activeForeground":
+          "#374151",
+
+        "editorCursor.foreground":
+          "#6366F1",
+
+        "editor.selectionBackground":
+          "#6366F130",
+
+        "editor.inactiveSelectionBackground":
+          "#6366F115",
+
+        "editor.lineHighlightBackground":
+          "#F8FAFC",
+
+        "editorIndentGuide.background1":
+          "#E5E7EB",
+
+        "editorIndentGuide.activeBackground1":
+          "#CBD5E1",
+
+        "editorWhitespace.foreground":
+          "#D1D5DB",
+
+        "editorGutter.background":
+          "#FFFFFF",
+
+        "editorWidget.background":
+          "#FFFFFF",
+
+        "editorWidget.border":
+          "#E5E7EB",
+
+        "editorSuggestWidget.background":
+          "#FFFFFF",
+
+        "editorSuggestWidget.border":
+          "#E5E7EB",
+
+        "editorSuggestWidget.selectedBackground":
+          "#EEF2FF",
+
+        "scrollbarSlider.background":
+          "#94A3B840",
+
+        "scrollbarSlider.hoverBackground":
+          "#94A3B870",
+
+        "scrollbarSlider.activeBackground":
+          "#94A3B890",
+      },
+    },
+  );
+
+  monaco.editor.defineTheme(
+    MONACO_THEMES.DARK,
+    {
+      base: "vs-dark",
+
+      inherit: true,
+
+      rules: [],
+
+      colors: {
+        "editor.background": "#18181B",
+
+        "editor.foreground": "#E4E4E7",
+
+        "editorLineNumber.foreground":
+          "#52525B",
+
+        "editorLineNumber.activeForeground":
+          "#D4D4D8",
+
+        "editorCursor.foreground":
+          "#A78BFA",
+
+        "editor.selectionBackground":
+          "#8B5CF640",
+
+        "editor.inactiveSelectionBackground":
+          "#8B5CF620",
+
+        "editor.lineHighlightBackground":
+          "#FFFFFF05",
+
+        "editorIndentGuide.background1":
+          "#27272A",
+
+        "editorIndentGuide.activeBackground1":
+          "#52525B",
+
+        "editorWhitespace.foreground":
+          "#3F3F46",
+
+        "editorGutter.background":
+          "#18181B",
+
+        "editorWidget.background":
+          "#27272A",
+
+        "editorWidget.border":
+          "#3F3F46",
+
+        "editorSuggestWidget.background":
+          "#27272A",
+
+        "editorSuggestWidget.border":
+          "#3F3F46",
+
+        "editorSuggestWidget.selectedBackground":
+          "#8B5CF630",
+
+        "scrollbarSlider.background":
+          "#71717A30",
+
+        "scrollbarSlider.hoverBackground":
+          "#71717A60",
+
+        "scrollbarSlider.activeBackground":
+          "#71717A90",
+      },
+    },
+  );
+}
+
+/* ==========================================
+   Default Editor Options
+========================================== */
+
+export const DEFAULT_MONACO_OPTIONS:
+  monaco.editor.IStandaloneEditorConstructionOptions =
+  {
+    automaticLayout: true,
+
+    fontFamily:
+      '"SF Mono", "JetBrains Mono", ' +
+      '"Fira Code", Consolas, monospace',
+
+    fontSize: 14,
+
+    fontWeight: "400",
+
+    fontLigatures: true,
+
+    lineHeight: 24,
+
+    tabSize: 4,
+
+    insertSpaces: true,
+
+    detectIndentation: false,
+
+    lineNumbers: "on",
+
+    lineNumbersMinChars: 3,
+
+    glyphMargin: false,
+
+    folding: true,
+
+    foldingHighlight: true,
+
+    showFoldingControls: "mouseover",
+
+    minimap: {
+      enabled: false,
+    },
+
+    scrollbar: {
+      vertical: "auto",
+
+      horizontal: "auto",
+
+      verticalScrollbarSize: 8,
+
+      horizontalScrollbarSize: 8,
+
+      useShadows: false,
+    },
+
+    padding: {
+      top: 16,
+
+      bottom: 16,
+    },
+
+    scrollBeyondLastLine: false,
+
+    smoothScrolling: true,
+
+    cursorBlinking: "smooth",
+
+    cursorSmoothCaretAnimation: "on",
+
+    cursorStyle: "line",
+
+    cursorWidth: 2,
+
+    renderLineHighlight: "line",
+
+    renderWhitespace: "selection",
+
+    roundedSelection: true,
+
+    wordWrap: "off",
+
+    wrappingIndent: "same",
+
+    bracketPairColorization: {
+      enabled: true,
+    },
+
+    guides: {
+      indentation: true,
+
+      highlightActiveIndentation: true,
+
+      bracketPairs: true,
+    },
+
+    autoClosingBrackets: "languageDefined",
+
+    autoClosingQuotes: "languageDefined",
+
+    autoSurround: "languageDefined",
+
+    formatOnPaste: false,
+
+    formatOnType: false,
+
+    quickSuggestions: true,
+
+    suggestOnTriggerCharacters: true,
+
+    acceptSuggestionOnEnter: "on",
+
+    snippetSuggestions: "inline",
+
+    parameterHints: {
+      enabled: true,
+    },
+
+    /* ========================================
+       Monaco 0.58.0 Compatible Hover Options
+    ======================================== */
+
+    hover: {
+      enabled: "on",
+
+      delay: 300,
+    },
+
+    contextmenu: true,
+
+    mouseWheelZoom: true,
+
+    links: false,
+
+    dragAndDrop: false,
+
+    stickyScroll: {
+      enabled: false,
+    },
+
+    overviewRulerLanes: 0,
+
+    overviewRulerBorder: false,
+
+    renderValidationDecorations: "on",
+
+    readOnly: true,
+
+    domReadOnly: true,
+
+    accessibilitySupport: "auto",
+
+    ariaLabel: "Collaborative code editor",
+  };
+
+/* ==========================================
+   Initialize Monaco
+========================================== */
+
+export function initializeMonaco(): void {
+  configureMonaco();
+
+  registerMonacoThemes();
+}
+
+/* ==========================================
+   Exports
+========================================== */
+
+export { monaco };
+
+export default initializeMonaco;
+
+========== vitest.config.ts ==========
+
+import { defineConfig } from "vitest/config";
+import react from "@vitejs/plugin-react";
+
+export default defineConfig({
+  plugins: [react()],
+
+  test: {
+    environment: "jsdom",
+
+    globals: true,
+
+    setupFiles: ["./src/test/setup.ts"],
+
+    include: [
+      "src/**/*.test.{ts,tsx}",
+      "src/**/*.spec.{ts,tsx}",
+    ],
+
+    exclude: [
+      "node_modules",
+      "dist",
+      "coverage",
+    ],
+
+    clearMocks: true,
+
+    restoreMocks: true,
+
+    mockReset: true,
+
+    testTimeout: 10000,
+
+    hookTimeout: 10000,
+  },
+});
+
+========== src/test/setup.ts ==========
+
+import "@testing-library/jest-dom/vitest";
+
+import { cleanup } from "@testing-library/react";
+
+import { afterEach } from "vitest";
+
+/* ==========================================
+   Cleanup After Each Test
+========================================== */
+
+afterEach(() => {
+  cleanup();
+});

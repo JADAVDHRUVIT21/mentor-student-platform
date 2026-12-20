@@ -23,6 +23,8 @@ export interface EmailConfirmationProps {
 
   confirmationRequired: boolean;
 
+  automaticLoginFailed?: boolean;
+
   className?: string;
 }
 
@@ -66,6 +68,7 @@ const CONFIRMATION_STEPS = [
 export function EmailConfirmation({
   email,
   confirmationRequired,
+  automaticLoginFailed = false,
   className,
 }: EmailConfirmationProps) {
   const StatusIcon =
@@ -129,7 +132,9 @@ export function EmailConfirmation({
         >
           {confirmationRequired
             ? "Please confirm your email address before signing in to your account."
-            : "Your registration request has been completed. You can now proceed to sign in."}
+            : automaticLoginFailed
+              ? "Your account was created, but automatic sign-in failed. Please continue to sign in."
+              : "Your account is ready. You can now proceed to sign in."}
         </p>
       </div>
 

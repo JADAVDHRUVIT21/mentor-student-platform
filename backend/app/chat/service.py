@@ -2,53 +2,44 @@
 import asyncio
 import logging
 import math
-
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-
 from pydantic import ValidationError
-
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.chat.constants import (
+    CHAT_CODE_SNIPPETS_ENABLED,
+    CHAT_ENABLED,
+    CHAT_HISTORY_AFTER_SESSION_ENABLED,
+    CHAT_HISTORY_ENABLED,
+    CHAT_MAX_MESSAGES_PER_MINUTE,
+    CHAT_MAX_MESSAGES_PER_SECOND,
+    CHAT_PERSISTENCE_TIMEOUT_SECONDS,
+    CHAT_RATE_LIMIT_WINDOW_SECONDS,
+    CHAT_SYSTEM_MESSAGES_ENABLED,
+    ChatErrorCode,
+    ChatMessageSource,
+    ChatMessageType,
+)
+from app.chat.repository import chat_repository
+from app.chat.schemas import (
+    ChatMessageResponse,
+    ChatMessageSendRequest,
+    ChatSystemMessageRequest,
+)
 from app.db.database import AsyncSessionLocal
-
-from app.models.user import User
-from app.models.session import Session, SessionStatus
 from app.models.chat_message import ChatMessage
-
-from app.services.session_service import session_service
+from app.models.session import Session, SessionStatus
+from app.models.user import User
 from app.services.session_access_service import (
     session_access_service,
 )
-
-from app.chat.repository import chat_repository
-
-from app.chat.constants import (
-    ChatErrorCode,
-    ChatMessageType,
-    ChatMessageSource,
-    CHAT_ENABLED,
-    CHAT_CODE_SNIPPETS_ENABLED,
-    CHAT_SYSTEM_MESSAGES_ENABLED,
-    CHAT_HISTORY_ENABLED,
-    CHAT_HISTORY_AFTER_SESSION_ENABLED,
-    CHAT_MAX_MESSAGES_PER_SECOND,
-    CHAT_MAX_MESSAGES_PER_MINUTE,
-    CHAT_RATE_LIMIT_WINDOW_SECONDS,
-    CHAT_PERSISTENCE_TIMEOUT_SECONDS,
-)
-
-from app.chat.schemas import (
-    ChatMessageSendRequest,
-    ChatMessageResponse,
-    ChatSystemMessageRequest,
-)
-
+from app.services.session_service import session_service
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +235,7 @@ class ChatService:
         session_id: UUID,
         user_id: UUID,
         lock: bool = True,
+        load_relationships: bool = True,
     ) -> AuthorizedChatSession:
 
         self.ensure_chat_enabled()
@@ -268,19 +260,20 @@ class ChatService:
 
                     lock=lock,
 
-                    load_relationships=True,
+                    load_relationships=load_relationships,
                 )
             )
 
-            # Refresh the user after waiting for
+            # Recheck the user after waiting for
             # the session row lock.
 
-            user = await self.get_current_user(
+            if lock:
+                user = await self.get_current_user(
 
-                db=db,
+                    db=db,
 
-                user_id=user_id,
-            )
+                    user_id=user_id,
+                )
 
             role = session_service.validate_participant(
 

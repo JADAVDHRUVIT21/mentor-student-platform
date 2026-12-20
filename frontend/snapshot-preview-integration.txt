@@ -1,0 +1,3347 @@
+﻿
+========== src/api/collaboration.ts ==========
+
+import { apiClient } from "./client";
+
+import { API_ENDPOINTS } from "./endpoints";
+
+import {
+  COLLABORATION_CONFIG,
+  SUPPORTED_EDITOR_LANGUAGES,
+} from "../types/collaboration";
+
+import type {
+  CodeDocumentDetailResponse,
+  CodeDocumentStatusResponse,
+  CodeDocumentSaveRequest,
+  CodeDocumentSaveResponse,
+  CodeSnapshotQueryParams,
+  CodeSnapshotListResponse,
+  CodeSnapshotDetailResponse,
+  CodeDownloadResponse,
+} from "../types/collaboration";
+
+import {
+  validateSourceCode,
+} from "../utils/collaborationBinary";
+
+/* ==========================================
+   Request Options
+========================================== */
+
+export interface CollaborationRequestOptions {
+  signal?: AbortSignal;
+}
+
+/* ==========================================
+   UUID Validation
+========================================== */
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function validateUUID(
+  value: string,
+  fieldName: string,
+): void {
+  if (
+    typeof value !== "string" ||
+    !UUID_PATTERN.test(value)
+  ) {
+    throw new Error(`Invalid ${fieldName}.`);
+  }
+}
+
+/* ==========================================
+   Validate Session ID
+========================================== */
+
+function validateSessionId(
+  sessionId: string,
+): void {
+  validateUUID(sessionId, "session ID");
+}
+
+/* ==========================================
+   Validate Document ID
+========================================== */
+
+function validateDocumentId(
+  documentId: string,
+): void {
+  validateUUID(documentId, "document ID");
+}
+
+/* ==========================================
+   Validate Revision
+========================================== */
+
+function validateRevision(
+  revision: number,
+): void {
+  if (
+    !Number.isSafeInteger(revision) ||
+    revision < 0
+  ) {
+    throw new Error("Invalid document revision.");
+  }
+}
+
+/* ==========================================
+   Validate Sequence
+========================================== */
+
+function validateSequence(
+  sequence: number,
+): void {
+  if (
+    !Number.isSafeInteger(sequence) ||
+    sequence < 0
+  ) {
+    throw new Error("Invalid document sequence.");
+  }
+}
+
+/* ==========================================
+   Validate Programming Language
+========================================== */
+
+function validateLanguage(
+  language: string,
+): void {
+  if (
+    !SUPPORTED_EDITOR_LANGUAGES.some(
+      (supported) => supported === language,
+    )
+  ) {
+    throw new Error(
+      "Unsupported programming language.",
+    );
+  }
+}
+
+/* ==========================================
+   Validate Document Response
+========================================== */
+
+function validateDocumentResponse(
+  response: CodeDocumentDetailResponse,
+  sessionId: string,
+): CodeDocumentDetailResponse {
+  if (
+    !response ||
+    !response.document ||
+    !response.permissions
+  ) {
+    throw new Error(
+      "Invalid collaborative document response.",
+    );
+  }
+
+  const document = response.document;
+
+  if (document.session_id !== sessionId) {
+    throw new Error(
+      "Document session ID mismatch.",
+    );
+  }
+
+  validateDocumentId(document.id);
+
+  validateRevision(document.revision);
+
+  validateSequence(
+    document.last_update_sequence,
+  );
+
+  validateSequence(
+    document.snapshot_sequence,
+  );
+
+  validateLanguage(
+    document.programming_language,
+  );
+
+  if (
+    document.update_format !==
+    COLLABORATION_CONFIG.UPDATE_FORMAT
+  ) {
+    throw new Error(
+      "Unsupported collaboration update format.",
+    );
+  }
+
+  if (
+    !Number.isSafeInteger(document.version) ||
+    document.version < 1
+  ) {
+    throw new Error(
+      "Invalid document version.",
+    );
+  }
+
+  validateSourceCode(document.content);
+
+  return response;
+}
+
+/* ==========================================
+   Initialize Collaborative Document
+
+   POST /sessions/{session_id}/code/initialize
+========================================== */
+
+export async function initializeCodeDocument(
+  sessionId: string,
+
+  options: CollaborationRequestOptions = {},
+): Promise<CodeDocumentDetailResponse> {
+  validateSessionId(sessionId);
+
+  const response =
+    await apiClient.post<CodeDocumentDetailResponse>(
+      API_ENDPOINTS.COLLABORATION.INITIALIZE(
+        sessionId,
+      ),
+
+      undefined,
+
+      {
+        signal: options.signal,
+      },
+    );
+
+  return validateDocumentResponse(
+    response.data,
+    sessionId,
+  );
+}
+
+/* ==========================================
+   Retrieve Collaborative Document
+
+   GET /sessions/{session_id}/code
+========================================== */
+
+export async function getCodeDocument(
+  sessionId: string,
+
+  options: CollaborationRequestOptions = {},
+): Promise<CodeDocumentDetailResponse> {
+  validateSessionId(sessionId);
+
+  const response =
+    await apiClient.get<CodeDocumentDetailResponse>(
+      API_ENDPOINTS.COLLABORATION.DOCUMENT(
+        sessionId,
+      ),
+
+      {
+        signal: options.signal,
+      },
+    );
+
+  return validateDocumentResponse(
+    response.data,
+    sessionId,
+  );
+}
+
+/* ==========================================
+   Save Collaborative Document
+
+   POST /sessions/{session_id}/code/save
+========================================== */
+
+export async function saveCodeDocument(
+  sessionId: string,
+
+  payload: CodeDocumentSaveRequest = {},
+
+  options: CollaborationRequestOptions = {},
+): Promise<CodeDocumentSaveResponse> {
+  validateSessionId(sessionId);
+
+  if (
+    payload.expected_revision !== undefined &&
+    payload.expected_revision !== null
+  ) {
+    validateRevision(
+      payload.expected_revision,
+    );
+  }
+
+  const request: CodeDocumentSaveRequest = {
+    expected_revision:
+      payload.expected_revision ?? null,
+
+    create_snapshot:
+      payload.create_snapshot ?? false,
+  };
+
+  const response =
+    await apiClient.post<CodeDocumentSaveResponse>(
+      API_ENDPOINTS.COLLABORATION.SAVE(
+        sessionId,
+      ),
+
+      request,
+
+      {
+        signal: options.signal,
+      },
+    );
+
+  const data = response.data;
+
+  if (
+    !data ||
+    data.session_id !== sessionId
+  ) {
+    throw new Error(
+      "Invalid document save response.",
+    );
+  }
+
+  validateDocumentId(data.document_id);
+
+  validateRevision(data.revision);
+
+  validateSequence(data.sequence);
+
+  if (data.snapshot_id) {
+    validateUUID(
+      data.snapshot_id,
+      "snapshot ID",
+    );
+  }
+
+  return data;
+}
+
+/* ==========================================
+   Retrieve Document Status
+
+   GET /sessions/{session_id}/code/status
+========================================== */
+
+export async function getCodeDocumentStatus(
+  sessionId: string,
+
+  options: CollaborationRequestOptions = {},
+): Promise<CodeDocumentStatusResponse> {
+  validateSessionId(sessionId);
+
+  const response =
+    await apiClient.get<CodeDocumentStatusResponse>(
+      API_ENDPOINTS.COLLABORATION.STATUS(
+        sessionId,
+      ),
+
+      {
+        signal: options.signal,
+      },
+    );
+
+  const data = response.data;
+
+  if (
+    !data ||
+    data.session_id !== sessionId
+  ) {
+    throw new Error(
+      "Invalid document status response.",
+    );
+  }
+
+  validateDocumentId(data.document_id);
+
+  validateRevision(data.revision);
+
+  validateSequence(data.sequence);
+
+  return data;
+}
+
+/* ==========================================
+   Validate Snapshot Query Parameters
+========================================== */
+
+function validateSnapshotQuery(
+  query: CodeSnapshotQueryParams,
+): void {
+  if (
+    query.page !== undefined &&
+    (
+      !Number.isSafeInteger(query.page) ||
+      query.page < 1
+    )
+  ) {
+    throw new Error(
+      "Invalid snapshot page.",
+    );
+  }
+
+  if (
+    query.page_size !== undefined &&
+    (
+      !Number.isSafeInteger(query.page_size) ||
+      query.page_size < 1 ||
+      query.page_size > 100
+    )
+  ) {
+    throw new Error(
+      "Snapshot page size must be between 1 and 100.",
+    );
+  }
+
+  const supportedTypes = [
+    "initial",
+    "automatic",
+    "manual",
+    "recovery",
+    "final",
+  ];
+
+  if (
+    query.snapshot_type != null &&
+    !supportedTypes.includes(
+      query.snapshot_type,
+    )
+  ) {
+    throw new Error(
+      "Invalid snapshot type.",
+    );
+  }
+}
+
+/* ==========================================
+   List Document Snapshots
+
+   GET /sessions/{session_id}/code/snapshots
+========================================== */
+
+export async function getCodeSnapshots(
+  sessionId: string,
+
+  query: CodeSnapshotQueryParams = {},
+
+  options: CollaborationRequestOptions = {},
+): Promise<CodeSnapshotListResponse> {
+  validateSessionId(sessionId);
+
+  validateSnapshotQuery(query);
+
+  const response =
+    await apiClient.get<CodeSnapshotListResponse>(
+      API_ENDPOINTS.COLLABORATION.SNAPSHOTS(
+        sessionId,
+      ),
+
+      {
+        params: {
+          page: query.page ?? 1,
+
+          page_size: query.page_size ?? 20,
+
+          snapshot_type:
+            query.snapshot_type ?? undefined,
+        },
+
+        signal: options.signal,
+      },
+    );
+
+  const data = response.data;
+
+  if (
+    !data ||
+    !Array.isArray(data.items)
+  ) {
+    throw new Error(
+      "Invalid snapshot list response.",
+    );
+  }
+
+  validateDocumentId(data.document_id);
+
+  for (const snapshot of data.items) {
+    validateUUID(
+      snapshot.id,
+      "snapshot ID",
+    );
+
+    if (
+      snapshot.document_id !== data.document_id
+    ) {
+      throw new Error(
+        "Snapshot document ID mismatch.",
+      );
+    }
+
+    validateRevision(snapshot.revision);
+
+    validateSequence(snapshot.sequence);
+  }
+
+  return data;
+}
+
+/* ==========================================
+   Retrieve Individual Snapshot
+
+   GET /sessions/{session_id}/code/snapshots/{snapshot_id}
+========================================== */
+
+export async function getCodeSnapshot(
+  sessionId: string,
+
+  snapshotId: string,
+
+  options: CollaborationRequestOptions = {},
+): Promise<CodeSnapshotDetailResponse> {
+  validateSessionId(sessionId);
+
+  validateUUID(
+    snapshotId,
+    "snapshot ID",
+  );
+
+  const response =
+    await apiClient.get<CodeSnapshotDetailResponse>(
+      API_ENDPOINTS.COLLABORATION.SNAPSHOT_DETAIL(
+        sessionId,
+        snapshotId,
+      ),
+
+      {
+        signal: options.signal,
+      },
+    );
+
+  const data = response.data;
+
+  if (
+    !data ||
+    data.id !== snapshotId
+  ) {
+    throw new Error(
+      "Invalid snapshot detail response.",
+    );
+  }
+
+  validateDocumentId(data.document_id);
+
+  validateRevision(data.revision);
+
+  validateSequence(data.sequence);
+
+  validateSourceCode(data.content);
+
+  if (
+    data.update_format !==
+    COLLABORATION_CONFIG.UPDATE_FORMAT
+  ) {
+    throw new Error(
+      "Unsupported snapshot update format.",
+    );
+  }
+
+  return data;
+}
+
+/* ==========================================
+   Retrieve Source Code for Download
+
+   GET /sessions/{session_id}/code/download
+========================================== */
+
+export async function downloadCodeDocument(
+  sessionId: string,
+
+  options: CollaborationRequestOptions = {},
+): Promise<CodeDownloadResponse> {
+  validateSessionId(sessionId);
+
+  const response =
+    await apiClient.get<CodeDownloadResponse>(
+      API_ENDPOINTS.COLLABORATION.DOWNLOAD(
+        sessionId,
+      ),
+
+      {
+        signal: options.signal,
+      },
+    );
+
+  const data = response.data;
+
+  if (
+    !data ||
+    typeof data.file_name !== "string" ||
+    data.file_name.trim().length === 0
+  ) {
+    throw new Error(
+      "Invalid code download response.",
+    );
+  }
+
+  validateDocumentId(data.document_id);
+
+  validateRevision(data.revision);
+
+  validateLanguage(
+    data.programming_language,
+  );
+
+  validateSourceCode(data.content);
+
+  return data;
+}
+
+/* ==========================================
+   Collaboration API
+========================================== */
+
+export const collaborationApi = Object.freeze({
+  initializeCodeDocument,
+
+  getCodeDocument,
+
+  saveCodeDocument,
+
+  getCodeDocumentStatus,
+
+  getCodeSnapshots,
+
+  getCodeSnapshot,
+
+  downloadCodeDocument,
+});
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default collaborationApi;
+
+========== src/components/editor/CollaborativeEditor.tsx ==========
+
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import type * as Y from "yjs";
+import { RemoteCursorDecorations } from "../../services/collaboration/remoteCursorDecorations";
+import { MonacoBinding } from "../../services/collaboration/monacoBinding";
+import type { EditorTextChange } from "../../utils/editorChanges";
+
+import Editor from "@monaco-editor/react";
+
+import type {
+  OnMount,
+  BeforeMount,
+} from "@monaco-editor/react";
+
+import {
+  Code2,
+  Loader2,
+  AlertCircle,
+} from "lucide-react";
+
+import {
+  configureMonaco,
+  registerMonacoThemes,
+  DEFAULT_MONACO_OPTIONS,
+  MONACO_THEMES,
+  monaco,
+} from "../../config/monaco";
+
+import type {
+  CodeCursorUpdateResponse,
+  EditorLanguage,
+  CursorPosition,
+  CursorSelection,
+} from "../../types/collaboration";
+
+/* ==========================================
+   Initialize Local Monaco Configuration
+========================================== */
+
+configureMonaco();
+
+/* ==========================================
+   Component Types
+========================================== */
+
+export interface CollaborativeEditorProps {
+  documentId: string;
+
+  userId?: string;
+  remoteCursors?: readonly CodeCursorUpdateResponse[];
+  revision?: number;
+  remoteCursorsEnabled?: boolean;
+  hasPendingUpdates?: boolean;
+
+  yText?: Y.Text | null;
+
+  applyEditorChanges?: (
+    expectedText: Y.Text,
+    changes: readonly EditorTextChange[],
+  ) => boolean;
+
+  onBindingError?: (error: Error) => void;
+
+  language: EditorLanguage;
+
+  fileName: string;
+
+  theme?: "light" | "dark";
+
+  readOnly?: boolean;
+
+  isLoading?: boolean;
+
+  fontSize?: number;
+
+  wordWrap?: boolean;
+
+  showMinimap?: boolean;
+
+  className?: string;
+
+  onEditorMount?: (
+    editor: monaco.editor.IStandaloneCodeEditor,
+  ) => void;
+
+  onEditorUnmount?: () => void;
+
+  onCursorChange?: (
+    position: CursorPosition,
+    selection: CursorSelection | null,
+  ) => void;
+
+  onCursorClear?: () => void;
+}
+
+/* ==========================================
+   Editor Loading State
+========================================== */
+
+function EditorLoading() {
+  return (
+    <div
+      role="status"
+      className="
+        flex h-full min-h-[280px]
+        flex-col items-center justify-center
+        gap-4 bg-white dark:bg-zinc-900
+      "
+    >
+      <div
+        className="
+          flex h-14 w-14 items-center
+          justify-center rounded-2xl
+          bg-indigo-500/10
+        "
+      >
+        <Loader2
+          className="
+            h-6 w-6 animate-spin
+            text-indigo-500
+          "
+        />
+      </div>
+
+      <div className="space-y-1 text-center">
+        <p
+          className="
+            text-sm font-semibold
+            text-zinc-800 dark:text-zinc-100
+          "
+        >
+          Preparing code editor
+        </p>
+
+        <p
+          className="
+            text-xs text-zinc-500
+            dark:text-zinc-400
+          "
+        >
+          Loading Monaco editor environment...
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* ==========================================
+   Editor Error State
+========================================== */
+
+function EditorError({
+  message,
+}: {
+  message: string;
+}) {
+  return (
+    <div
+      role="alert"
+      className="
+        flex h-full min-h-[280px]
+        flex-col items-center justify-center
+        gap-3 bg-white p-6
+        dark:bg-zinc-900
+      "
+    >
+      <AlertCircle
+        className="h-8 w-8 text-red-500"
+      />
+
+      <p
+        className="
+          text-sm font-semibold
+          text-zinc-800 dark:text-zinc-100
+        "
+      >
+        Unable to initialize editor
+      </p>
+
+      <p
+        className="
+          max-w-sm text-center text-xs
+          text-zinc-500 dark:text-zinc-400
+        "
+      >
+        {message}
+      </p>
+    </div>
+  );
+}
+
+/* ==========================================
+   Collaborative Editor Component
+========================================== */
+
+const EMPTY_REMOTE_CURSORS: readonly CodeCursorUpdateResponse[] = [];
+
+export default function CollaborativeEditor({
+  documentId,
+  userId = "",
+  remoteCursors = EMPTY_REMOTE_CURSORS,
+  revision = 0,
+  remoteCursorsEnabled = false,
+  hasPendingUpdates = false,
+  yText = null,
+  applyEditorChanges,
+  onBindingError,
+
+  language,
+
+  fileName,
+
+  theme = "light",
+
+  readOnly = true,
+
+  isLoading = false,
+
+  fontSize = 14,
+
+  wordWrap = false,
+
+  showMinimap = false,
+
+  className = "",
+
+  onEditorMount,
+
+  onEditorUnmount,
+
+  onCursorChange,
+
+  onCursorClear,
+}: CollaborativeEditorProps) {
+  /* ========================================
+     Editor References
+  ======================================== */
+
+  const editorRef =
+    useRef<monaco.editor.IStandaloneCodeEditor | null>(
+      null,
+    );
+
+  const disposablesRef =
+    useRef<monaco.IDisposable[]>([]);
+
+  const [mountedEditor, setMountedEditor] =
+    useState<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const bindingRef = useRef<MonacoBinding | null>(null);
+  const remoteDecorationsRef = useRef<RemoteCursorDecorations | null>(null);
+  const [remoteCursorError, setRemoteCursorError] = useState<string | null>(null);
+  const [bindingError, setBindingError] = useState<string | null>(null);
+  const accessRef = useRef({ yText, applyEditorChanges, readOnly, isLoading, onBindingError });
+  useLayoutEffect(() => {
+    accessRef.current = { yText, applyEditorChanges, readOnly, isLoading, onBindingError };
+  }, [yText, applyEditorChanges, readOnly, isLoading, onBindingError]);
+
+  const [error, setError] =
+    useState<string | null>(null);
+
+  /* ========================================
+     Latest Callback References
+  ======================================== */
+
+  const callbacksRef = useRef({
+    onEditorMount,
+    onEditorUnmount,
+    onCursorChange,
+    onCursorClear,
+  });
+
+  useLayoutEffect(() => {
+    callbacksRef.current = {
+      onEditorMount,
+      onEditorUnmount,
+      onCursorChange,
+      onCursorClear,
+    };
+  }, [
+    onEditorMount,
+    onEditorUnmount,
+    onCursorChange,
+    onCursorClear,
+  ]);
+
+  /* ========================================
+     Dispose Editor Subscriptions
+  ======================================== */
+
+  const disposeSubscriptions =
+    useCallback(() => {
+      for (
+        const disposable of
+        disposablesRef.current
+      ) {
+        disposable.dispose();
+      }
+
+      disposablesRef.current = [];
+    }, []);
+
+  /* ========================================
+     Publish Cursor Position
+  ======================================== */
+
+  const publishCursor = useCallback(
+    (
+      editor:
+        monaco.editor.IStandaloneCodeEditor,
+    ) => {
+      const position = editor.getPosition();
+
+      if (!position) {
+        return;
+      }
+
+      const cursor: CursorPosition = {
+        line_number: position.lineNumber,
+        column: position.column,
+      };
+
+      const editorSelection =
+        editor.getSelection();
+
+      let selection: CursorSelection | null =
+        null;
+
+      if (
+        editorSelection &&
+        !editorSelection.isEmpty()
+      ) {
+        selection = {
+          anchor: {
+            line_number:
+              editorSelection.selectionStartLineNumber,
+
+            column:
+              editorSelection.selectionStartColumn,
+          },
+
+          head: {
+            line_number:
+              editorSelection.positionLineNumber,
+
+            column:
+              editorSelection.positionColumn,
+          },
+        };
+      }
+
+      callbacksRef.current.onCursorChange?.(
+        cursor,
+        selection,
+      );
+    },
+    [],
+  );
+
+  /* ========================================
+     Before Monaco Mount
+  ======================================== */
+
+  const handleBeforeMount: BeforeMount =
+    useCallback(() => {
+      registerMonacoThemes();
+    }, []);
+
+  /* ========================================
+     Monaco Editor Mount
+  ======================================== */
+
+  const handleMount: OnMount =
+    useCallback(
+      (editor) => {
+        remoteDecorationsRef.current?.destroy();
+        remoteDecorationsRef.current = null;
+        bindingRef.current?.destroy();
+        bindingRef.current = null;
+        disposeSubscriptions();
+
+        editorRef.current = editor;
+        setMountedEditor(editor);
+
+        setError(null);
+
+        try {
+          const cursorSubscription =
+            editor.onDidChangeCursorSelection(
+              () => {
+                if (editor.hasTextFocus()) {
+                  publishCursor(editor);
+                }
+              },
+            );
+
+          const focusSubscription =
+            editor.onDidFocusEditorText(() => {
+              publishCursor(editor);
+            });
+
+          const blurSubscription =
+            editor.onDidBlurEditorText(() => {
+              callbacksRef.current
+                .onCursorClear?.();
+            });
+
+          const disposeSubscription =
+            editor.onDidDispose(() => {
+              if (
+                editorRef.current === editor
+              ) {
+                remoteDecorationsRef.current?.destroy();
+                remoteDecorationsRef.current = null;
+                bindingRef.current?.destroy();
+                bindingRef.current = null;
+                editorRef.current = null;
+                setMountedEditor(null);
+
+                disposeSubscriptions();
+
+                callbacksRef.current
+                  .onCursorClear?.();
+
+                callbacksRef.current
+                  .onEditorUnmount?.();
+              }
+            });
+
+          disposablesRef.current.push(
+            cursorSubscription,
+            focusSubscription,
+            blurSubscription,
+            disposeSubscription,
+          );
+
+          callbacksRef.current
+            .onEditorMount?.(editor);
+        } catch (mountError) {
+          disposeSubscriptions();
+
+          editorRef.current = null;
+          setMountedEditor(null);
+
+          callbacksRef.current
+            .onEditorUnmount?.();
+
+          setError(
+            mountError instanceof Error
+              ? mountError.message
+              : "Editor initialization failed.",
+          );
+        }
+      },
+      [
+        disposeSubscriptions,
+        publishCursor,
+      ],
+    );
+
+  /* ========================================
+     Shared Document Binding
+  ======================================== */
+
+  const hasApplyAction = Boolean(applyEditorChanges);
+
+  useLayoutEffect(() => {
+    setBindingError(null);
+    if (!mountedEditor || editorRef.current !== mountedEditor) return;
+    mountedEditor.updateOptions({ readOnly: true, domReadOnly: true });
+    if (!yText || !hasApplyAction) {
+      mountedEditor.getModel()?.setValue("");
+      return;
+    }
+
+    const canEdit = () => {
+      const current = accessRef.current;
+      return editorRef.current === mountedEditor &&
+        current.yText === yText && !current.readOnly &&
+        !current.isLoading && Boolean(current.applyEditorChanges);
+    };
+    const reportError = (value: Error) => {
+      setBindingError(value.message);
+      accessRef.current.onBindingError?.(value);
+    };
+    let binding: MonacoBinding;
+    try {
+      binding = new MonacoBinding({
+        editor: mountedEditor,
+        yText,
+        canEdit,
+        applyEditorChanges: (changes) => {
+          const action = accessRef.current.applyEditorChanges;
+          if (!canEdit() || !action) throw new Error("Document is read-only.");
+          const applied = action(yText, changes);
+          setBindingError(null);
+          return applied;
+        },
+        onError: reportError,
+      });
+      bindingRef.current = binding;
+    } catch (value) {
+      reportError(value instanceof Error ? value : new Error(String(value)));
+      return;
+    }
+    return () => {
+      binding.destroy();
+      if (bindingRef.current === binding) bindingRef.current = null;
+    };
+  }, [mountedEditor, yText, hasApplyAction]);
+
+  /* ========================================
+     Remote Cursor Decoration Lifecycle
+  ======================================== */
+
+  useLayoutEffect(() => {
+    setRemoteCursorError(null);
+    if (!mountedEditor || editorRef.current !== mountedEditor ||
+        !documentId || !userId || !yText || !hasApplyAction ||
+        !bindingRef.current) return;
+
+    let service: RemoteCursorDecorations;
+    try {
+      service = new RemoteCursorDecorations({
+        editor: mountedEditor, documentId, userId,
+      });
+      remoteDecorationsRef.current = service;
+    } catch (value) {
+      setRemoteCursorError(value instanceof Error ? value.message : String(value));
+      return;
+    }
+
+    return () => {
+      service.destroy();
+      if (remoteDecorationsRef.current === service) {
+        remoteDecorationsRef.current = null;
+      }
+    };
+  }, [mountedEditor, documentId, fileName, userId, yText, hasApplyAction]);
+
+  /* Render only synchronized, revision-matched remote cursors. */
+  useLayoutEffect(() => {
+    const service = remoteDecorationsRef.current;
+    if (!service) return;
+    try {
+      service.update(remoteCursors, {
+        revision,
+        enabled: remoteCursorsEnabled && !isLoading && !bindingError &&
+          Boolean(yText && bindingRef.current && mountedEditor &&
+            mountedEditor.getModel()?.getValue() === yText.toString()),
+        hasPendingUpdates,
+      });
+      setRemoteCursorError(null);
+    } catch (value) {
+      service.clear();
+      setRemoteCursorError(value instanceof Error ? value.message : String(value));
+    }
+  }, [mountedEditor, documentId, fileName, userId, yText, hasApplyAction,
+    remoteCursors, revision, remoteCursorsEnabled, isLoading, bindingError, hasPendingUpdates]);
+
+  /* ========================================
+     Editor Configuration
+  ======================================== */
+
+  const editorTheme =
+    theme === "dark"
+      ? MONACO_THEMES.DARK
+      : MONACO_THEMES.LIGHT;
+
+  const editorOptions:
+    monaco.editor.IStandaloneEditorConstructionOptions =
+    useMemo(() => ({
+      ...DEFAULT_MONACO_OPTIONS,
+
+      // The binding alone grants editing access.
+      readOnly: true,
+
+      domReadOnly: true,
+
+      fontSize: Math.min(
+        24,
+        Math.max(10, fontSize),
+      ),
+
+      wordWrap: wordWrap ? "on" : "off",
+
+      minimap: {
+        enabled: showMinimap,
+      },
+
+      ariaLabel:
+        `Collaborative ${language} editor: ${fileName}`,
+    }), [fontSize, wordWrap, showMinimap, language, fileName]);
+
+  const initialOptions = useMemo(() => ({ ...DEFAULT_MONACO_OPTIONS, readOnly: true, domReadOnly: true }), []);
+  useLayoutEffect(() => {
+    if (mountedEditor && editorRef.current === mountedEditor) {
+      mountedEditor.updateOptions(editorOptions);
+    }
+    bindingRef.current?.setReadOnly(readOnly || isLoading);
+  }, [mountedEditor, yText, hasApplyAction, readOnly, isLoading, editorOptions]);
+
+  /* ========================================
+     Model Identity
+  ======================================== */
+
+  const modelPath =
+    `inmemory://collaboration/` +
+    `${encodeURIComponent(documentId)}/` +
+    `${encodeURIComponent(fileName)}`;
+
+  /* ========================================
+     Error State
+  ======================================== */
+
+  if (error) {
+    return <EditorError message={error} />;
+  }
+
+  /* ========================================
+     Render Editor
+  ======================================== */
+
+  return (
+    <div
+      className={`
+        relative flex h-full min-h-[280px]
+        min-w-0 flex-col overflow-hidden
+        bg-white dark:bg-zinc-900
+        ${className}
+      `}
+      aria-busy={isLoading}
+      data-read-only={readOnly || isLoading || !yText || !hasApplyAction}
+    >
+      {bindingError && (
+        <div role="alert" className="flex items-center gap-2 border-b border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{bindingError}</span>
+        </div>
+      )}
+      {remoteCursorError && (
+        <div role="status" className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          Remote cursors unavailable: {remoteCursorError}
+        </div>
+      )}
+      <div className="relative min-h-0 flex-1">
+        <Editor
+          key={modelPath}
+          height="100%"
+          width="100%"
+          path={modelPath}
+          defaultLanguage={language}
+          language={language}
+          defaultValue=""
+          theme={editorTheme}
+          options={initialOptions}
+          beforeMount={handleBeforeMount}
+          onMount={handleMount}
+          loading={<EditorLoading />}
+          keepCurrentModel={false}
+          saveViewState={false}
+        />
+
+        {isLoading && (
+          <div
+            role="status"
+            className="
+              absolute inset-0 z-10
+              flex flex-col items-center
+              justify-center gap-3
+              bg-white/80 backdrop-blur-sm
+              dark:bg-zinc-900/80
+            "
+          >
+            <div
+              className="
+                flex h-12 w-12 items-center
+                justify-center rounded-2xl
+                bg-indigo-500/10
+              "
+            >
+              <Code2
+                className="
+                  h-6 w-6 animate-pulse
+                  text-indigo-500
+                "
+              />
+            </div>
+
+            <p
+              className="
+                text-sm font-medium
+                text-zinc-700
+                dark:text-zinc-200
+              "
+            >
+              Synchronizing code document...
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+========== src/components/editor/SnapshotHistoryDialog.tsx ==========
+
+import { useLayoutEffect, useRef, useState } from "react";
+import { History, FileCode2, Eye, RefreshCw, AlertCircle, Loader2, ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { Dialog, DialogActions } from "../ui/Dialog";
+import { Button } from "../ui/Button";
+import { Select } from "../ui/Select";
+import { Badge } from "../ui/Badge";
+import type { BadgeVariant } from "../ui/Badge";
+import { useCodeSnapshots } from "../../hooks/useCodeSnapshots";
+import type { CodeSnapshotResponse, DocumentSnapshotType } from "../../types/collaboration";
+
+export interface SnapshotHistoryDialogProps {
+  open: boolean;
+  onClose: () => void;
+  sessionId: string;
+  documentId: string;
+  fileName: string;
+  canViewSnapshots: boolean;
+  canCreateSnapshot?: boolean;
+  isCreatingSnapshot?: boolean;
+  onCreateSnapshot?: () => Promise<boolean>;
+  onPreview: (snapshot: CodeSnapshotResponse) => void;
+}
+
+const SNAPSHOT_STYLES: Record<DocumentSnapshotType, { label: string; variant: BadgeVariant }> = {
+  initial: { label: "Initial", variant: "secondary" },
+  automatic: { label: "Automatic", variant: "primary" },
+  manual: { label: "Manual", variant: "info" },
+  recovery: { label: "Recovery", variant: "warning" },
+  final: { label: "Final", variant: "success" },
+};
+
+const SNAPSHOT_FILTER_OPTIONS = [
+  { value: "", label: "All snapshot types" },
+  ...Object.entries(SNAPSHOT_STYLES).map(([value, style]) => ({ value, label: style.label })),
+];
+
+function isSnapshotType(value: string): value is DocumentSnapshotType {
+  return Object.prototype.hasOwnProperty.call(SNAPSHOT_STYLES, value);
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : "Unknown date";
+}
+
+function formatSize(bytes: number): string {
+  if (!Number.isSafeInteger(bytes) || bytes < 0) return "Unknown size";
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+function SnapshotCard({ snapshot, onPreview }: {
+  snapshot: CodeSnapshotResponse;
+  onPreview: () => void;
+}) {
+  const style = SNAPSHOT_STYLES[snapshot.snapshot_type] ?? { label: "Unknown", variant: "secondary" as const };
+  return (
+    <li className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-surface p-4 transition-smooth sm:flex-row sm:items-center">
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
+          <FileCode2 aria-hidden="true" className="size-5" />
+        </div>
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold text-foreground">Revision {snapshot.revision}</h3>
+            <Badge variant={style.variant}>{style.label}</Badge>
+          </div>
+          <p className="text-xs text-muted-foreground">{formatDate(snapshot.created_at)}</p>
+          <p className="break-words text-xs tabular-nums text-muted-foreground">
+            Version {snapshot.version} · Sequence {snapshot.sequence} · {snapshot.line_count} lines · {snapshot.character_count} characters · {formatSize(snapshot.content_size_bytes)}
+          </p>
+        </div>
+      </div>
+      <Button variant="outline" size="sm" leftIcon={<Eye />} onClick={onPreview} aria-label={`Preview revision ${snapshot.revision}`} className="min-h-11 sm:min-h-9">
+        Preview
+      </Button>
+    </li>
+  );
+}
+
+export function SnapshotHistoryDialog({ open, onClose, sessionId, documentId, fileName, canViewSnapshots, onPreview, canCreateSnapshot = false, isCreatingSnapshot = false, onCreateSnapshot }: SnapshotHistoryDialogProps) {
+  const history = useCodeSnapshots({ sessionId, documentId, enabled: open, canViewSnapshots });
+
+  const [creating, setCreating] = useState(false);
+  const [creationError, setCreationError] = useState<string | null>(null);
+  const [creationSuccess, setCreationSuccess] = useState(false);
+  const pendingRef = useRef(false);
+  const scopeRef = useRef(0);
+  const refreshRef = useRef(history.refresh);
+
+  useLayoutEffect(() => {
+    refreshRef.current = history.refresh;
+  }, [history.refresh]);
+
+  useLayoutEffect(() => {
+    scopeRef.current += 1;
+    setCreationError(null);
+    setCreationSuccess(false);
+    return () => { scopeRef.current += 1; };
+  }, [open, sessionId, documentId, canViewSnapshots]);
+
+  const busy = creating || isCreatingSnapshot;
+  const creationDisabled = !history.canLoad || !canCreateSnapshot ||
+    !onCreateSnapshot || busy;
+
+  async function createSnapshot(): Promise<void> {
+    if (creationDisabled || pendingRef.current || !onCreateSnapshot) return;
+    const scope = scopeRef.current;
+    pendingRef.current = true;
+    setCreating(true);
+    setCreationError(null);
+    setCreationSuccess(false);
+    try {
+      const saved = await onCreateSnapshot();
+      if (scope !== scopeRef.current) return;
+      if (!saved) {
+        setCreationError("Unable to create snapshot. Check document synchronization and save permissions.");
+        return;
+      }
+      setCreationSuccess(true);
+      refreshRef.current();
+    } catch (error) {
+      if (scope === scopeRef.current) {
+        setCreationError(error instanceof Error ? error.message : "Unable to create snapshot.");
+      }
+    } finally {
+      pendingRef.current = false;
+      setCreating(false);
+    }
+  }
+
+  const firstItem = history.snapshots.length > 0 ? (history.page - 1) * history.pageSize + 1 : 0;
+  const lastItem = firstItem ? firstItem + history.snapshots.length - 1 : 0;
+
+  return (
+    <Dialog open={open} onClose={onClose} title="Snapshot history" description="Browse previously saved versions of your source code." size="lg"
+      footer={<DialogActions><Button variant="secondary" onClick={onClose}>Close</Button></DialogActions>}>
+      <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-border bg-surface-secondary/50 p-4">
+          <History aria-hidden="true" className="size-6 shrink-0 text-primary" />
+          <div className="min-w-0 flex-1">
+            <p className="break-all text-sm font-semibold text-foreground">{fileName}</p>
+            <p className="text-xs text-muted-foreground">Historical versions are read-only.</p>
+          </div>
+        </div>
+        {!history.canLoad ? (
+          <p role="status" className="rounded-xl border border-border p-4 text-sm text-muted-foreground">
+            {canViewSnapshots ? "Document history is currently unavailable." : "You do not have permission to view snapshots."}
+          </p>
+        ) : (
+          <>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button variant="secondary" leftIcon={<RefreshCw />}
+              disabled={history.isLoading || busy} onClick={history.refresh}>
+              Refresh
+            </Button>
+            <Button leftIcon={<Plus />} disabled={creationDisabled}
+              isLoading={busy} loadingText="Creating snapshot..."
+              onClick={() => { void createSnapshot(); }}>
+              Create snapshot
+            </Button>
+          </div>
+          {!canCreateSnapshot && (
+            <p className="text-xs text-muted-foreground">
+              Snapshot creation requires save permission and a synchronized document.
+            </p>
+          )}
+          {creationError && <p role="alert" className="break-words text-sm text-danger">{creationError}</p>}
+          {creationSuccess && <p role="status" className="text-sm text-success">Snapshot saved. Refreshing history.</p>}
+          <Select
+            label="Snapshot type"
+            options={SNAPSHOT_FILTER_OPTIONS}
+            value={history.snapshotType ?? ""}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              if (value === "" || isSnapshotType(value)) {
+                history.setSnapshotType(value === "" ? null : value);
+              }
+            }}
+          />
+          <section aria-label="Saved snapshots" aria-busy={history.isLoading} className="flex min-w-0 flex-col gap-3">
+            {history.isLoading ? (
+              <div role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+                <Loader2 aria-hidden="true" className="size-5 animate-spin motion-reduce:animate-none" /> Loading snapshots…
+              </div>
+            ) : history.error ? (
+              <div className="space-y-3 rounded-xl border border-danger/20 bg-danger-soft p-4">
+                <p role="alert" className="flex items-start gap-2 break-words text-sm text-danger"><AlertCircle aria-hidden="true" className="size-5 shrink-0" /><span className="min-w-0">{history.error}</span></p>
+                <Button variant="outline" size="sm" leftIcon={<RefreshCw />} onClick={history.refresh}>Retry</Button>
+              </div>
+            ) : history.snapshots.length === 0 ? (
+              <div role="status" className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border px-4 py-12 text-center">
+                <History aria-hidden="true" className="size-8 text-muted-foreground" />
+                <p className="font-medium text-foreground">{history.snapshotType ? "No matching snapshots" : "No snapshots yet"}</p>
+                <p className="text-sm text-muted-foreground">{history.snapshotType ? "Try another snapshot type." : "Saved versions will appear here when available."}</p>
+                {history.snapshotType && <Button variant="secondary" size="sm" onClick={() => history.setSnapshotType(null)}>Clear filter</Button>}
+              </div>
+            ) : (
+              <>
+                <p role="status" className="text-xs text-muted-foreground">Showing {firstItem}–{lastItem} of {history.total} snapshots</p>
+                <ul className="flex min-w-0 flex-col gap-3">
+                  {history.snapshots.map((snapshot) => (
+                    <SnapshotCard key={snapshot.id} snapshot={snapshot} onPreview={() => {
+                      if (open && canViewSnapshots && snapshot.document_id === documentId) onPreview(snapshot);
+                    }} />
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+          {!history.isLoading && !history.error && history.totalPages > 1 && (
+            <nav aria-label="Snapshot pagination" className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <Button variant="secondary" size="sm" leftIcon={<ChevronLeft />} disabled={!history.hasPreviousPage} onClick={() => history.setPage(history.page - 1)}>
+                Previous
+              </Button>
+              <span role="status" className="text-xs tabular-nums text-muted-foreground">Page {history.page} of {history.totalPages}</span>
+              <Button variant="secondary" size="sm" rightIcon={<ChevronRight />} disabled={!history.hasNextPage} onClick={() => history.setPage(history.page + 1)}>
+                Next
+              </Button>
+            </nav>
+          )}
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+export default SnapshotHistoryDialog;
+
+========== src/types/collaboration.ts ==========
+
+/* ==========================================
+   Collaboration Shared Types
+========================================== */
+
+export type CollaborationUpdateFormat = "yjs-v1";
+
+export type EditorLanguage = "python" | "javascript";
+
+export type DocumentStatus =
+  | "active"
+  | "locked"
+  | "archived";
+
+export type DocumentSyncStatus =
+  | "idle"
+  | "syncing"
+  | "synced"
+  | "out_of_sync"
+  | "failed";
+
+export type DocumentSaveStatus =
+  | "saved"
+  | "unsaved"
+  | "saving"
+  | "failed";
+
+export type DocumentSnapshotType =
+  | "initial"
+  | "automatic"
+  | "manual"
+  | "recovery"
+  | "final";
+
+export type DocumentUpdateSource =
+  | "client"
+  | "server"
+  | "recovery";
+
+export type CollaborationParticipantRole =
+  | "mentor"
+  | "student";
+
+/* ==========================================
+   Collaboration Configuration
+========================================== */
+
+export const COLLABORATION_CONFIG = Object.freeze({
+  PROTOCOL_VERSION: "1.0",
+
+  DOCUMENT_VERSION: 1,
+
+  CRDT_ENGINE: "yjs",
+
+  UPDATE_FORMAT: "yjs-v1" as const,
+
+  DOCUMENT_ROOT: "code",
+
+  MAX_DOCUMENTS_PER_SESSION: 1,
+
+  MAX_PARTICIPANTS: 2,
+
+  MAX_FILE_NAME_LENGTH: 100,
+
+  MAX_DOCUMENT_CHARACTERS: 100_000,
+
+  MAX_DOCUMENT_LINES: 10_000,
+
+  MAX_DOCUMENT_BYTES: 128 * 1024,
+
+  MAX_UPDATE_BYTES: 128 * 1024,
+
+  MAX_STATE_BYTES: 2 * 1024 * 1024,
+
+  MAX_STATE_VECTOR_BYTES: 16 * 1024,
+
+  MAX_WEBSOCKET_MESSAGE_BYTES: 256 * 1024,
+
+  MAX_UPDATES_PER_SECOND: 30,
+
+  MAX_UPDATES_PER_MINUTE: 900,
+
+  MAX_PENDING_UPDATES: 500,
+
+  MAX_PENDING_UPDATE_BYTES: 8 * 1024 * 1024,
+
+  AUTO_SAVE_ENABLED: true,
+
+  AUTO_SAVE_INTERVAL_MS: 5_000,
+
+  SAVE_DEBOUNCE_MS: 1_000,
+
+  SAVE_TIMEOUT_MS: 10_000,
+
+  SAVE_RETRY_INTERVAL_MS: 2_000,
+
+  MAX_SAVE_RETRIES: 3,
+
+  SNAPSHOT_INTERVAL_MS: 60_000,
+
+  SNAPSHOT_UPDATE_THRESHOLD: 100,
+
+  SNAPSHOT_RETENTION_COUNT: 10,
+
+  CURSOR_UPDATE_INTERVAL_MS: 100,
+
+  MAX_CURSOR_UPDATES_PER_SECOND: 10,
+
+  MAX_CURSOR_LINE: 10_000,
+
+  MAX_CURSOR_COLUMN: 100_001,
+
+  MAX_AWARENESS_BYTES: 4 * 1024,
+
+  AWARENESS_TIMEOUT_MS: 30_000,
+
+  AWARENESS_REFRESH_INTERVAL_MS: 10_000,
+
+  RAW_AWARENESS_ENABLED: false,
+});
+
+/* ==========================================
+   Supported Programming Languages
+========================================== */
+
+export const SUPPORTED_EDITOR_LANGUAGES = [
+  "python",
+  "javascript",
+] as const;
+
+export const EDITOR_LANGUAGE_CONFIG = Object.freeze({
+  python: {
+    label: "Python",
+    monacoLanguage: "python",
+    fileName: "main.py",
+    extension: ".py",
+  },
+
+  javascript: {
+    label: "JavaScript",
+    monacoLanguage: "javascript",
+    fileName: "main.js",
+    extension: ".js",
+  },
+});
+
+/* ==========================================
+   Participant Colors
+========================================== */
+
+export const PARTICIPANT_CURSOR_COLORS = Object.freeze({
+  mentor: "#8B5CF6",
+
+  student: "#14B8A6",
+});
+
+/* ==========================================
+   Document Permissions
+========================================== */
+
+export interface CodeDocumentPermissions {
+  can_view: boolean;
+
+  can_edit: boolean;
+
+  can_sync: boolean;
+
+  can_save: boolean;
+
+  can_download: boolean;
+
+  can_view_snapshots: boolean;
+}
+
+/* ==========================================
+   Code Document Response
+========================================== */
+
+export interface CodeDocumentResponse {
+  id: string;
+
+  session_id: string;
+
+  file_name: string;
+
+  programming_language: EditorLanguage;
+
+  status: DocumentStatus;
+
+  content: string;
+
+  version: number;
+
+  revision: number;
+
+  last_update_sequence: number;
+
+  snapshot_sequence: number;
+
+  update_format: CollaborationUpdateFormat;
+
+  created_by?: string | null;
+
+  last_edited_by?: string | null;
+
+  created_at: string;
+
+  updated_at: string;
+
+  last_saved_at?: string | null;
+
+  last_snapshot_at?: string | null;
+
+  locked_at?: string | null;
+
+  archived_at?: string | null;
+
+  character_count: number;
+
+  line_count: number;
+
+  content_size_bytes: number;
+
+  is_editable: boolean;
+}
+
+/* ==========================================
+   Document Detail Response
+========================================== */
+
+export interface CodeDocumentDetailResponse {
+  document: CodeDocumentResponse;
+
+  permissions: CodeDocumentPermissions;
+
+  sync_status: DocumentSyncStatus;
+
+  save_status: DocumentSaveStatus;
+
+  server_time: string;
+}
+
+/* ==========================================
+   CRDT Update Request
+========================================== */
+
+export interface CodeUpdateRequest {
+  document_id: string;
+
+  client_update_id: string;
+
+  update: string;
+
+  update_format: CollaborationUpdateFormat;
+
+  base_revision: number;
+}
+
+/* ==========================================
+   CRDT Update Response
+========================================== */
+
+export interface CodeUpdateResponse {
+  document_id: string;
+
+  session_id: string;
+
+  client_update_id: string;
+
+  actor_id?: string | null;
+
+  sequence: number;
+
+  revision: number;
+
+  update: string;
+
+  update_format: CollaborationUpdateFormat;
+
+  source: DocumentUpdateSource;
+
+  checksum: string;
+
+  created_at: string;
+}
+
+/* ==========================================
+   Update Acknowledgement
+========================================== */
+
+export interface CodeUpdateAcknowledgement {
+  document_id: string;
+
+  client_update_id: string;
+
+  sequence: number;
+
+  revision: number;
+
+  accepted: true;
+
+  duplicate: boolean;
+
+  persisted: true;
+
+  saved_at: string;
+}
+
+/* ==========================================
+   Document Synchronization Request
+========================================== */
+
+export interface CodeSyncRequest {
+  document_id?: string | null;
+
+  state_vector?: string | null;
+
+  last_known_sequence: number;
+
+  last_known_revision: number;
+
+  update_format: CollaborationUpdateFormat;
+}
+
+/* ==========================================
+   Document Synchronization Response
+========================================== */
+
+export interface CodeSyncResponse {
+  sync_id: string;
+
+  document_id: string;
+
+  session_id: string;
+
+  programming_language: EditorLanguage;
+
+  file_name: string;
+
+  version: number;
+
+  revision: number;
+
+  sequence: number;
+
+  update_format: CollaborationUpdateFormat;
+
+  state_vector: string;
+
+  full_sync: boolean;
+
+  total_chunks: number;
+
+  total_size_bytes: number;
+
+  checksum: string;
+
+  server_time: string;
+}
+
+/* ==========================================
+   Synchronization Chunk
+========================================== */
+
+export interface CodeSyncChunk {
+  sync_id: string;
+
+  document_id: string;
+
+  chunk_index: number;
+
+  total_chunks: number;
+
+  data: string;
+}
+
+/* ==========================================
+   Synchronization Configuration
+========================================== */
+
+const MAX_CHUNK_BYTES = 64 * 1024;
+
+export const CODE_SYNC_CONFIG = Object.freeze({
+  MAX_CHUNK_BYTES,
+
+  MAX_CHUNKS: Math.ceil(
+    COLLABORATION_CONFIG.MAX_STATE_BYTES /
+      MAX_CHUNK_BYTES,
+  ),
+
+  TIMEOUT_MS: 10_000,
+
+  RETRY_INTERVAL_MS: 2_000,
+
+  MAX_RETRIES: 3,
+
+  ACK_TIMEOUT_MS: 10_000,
+});
+
+/* ==========================================
+   Synchronization Buffer
+========================================== */
+
+export interface CodeSyncBuffer {
+  requestId: string;
+
+  metadata: CodeSyncResponse;
+
+  chunks: Map<number, Uint8Array>;
+
+  receivedBytes: number;
+
+  startedAt: number;
+}
+
+/* ==========================================
+   Cursor Position
+========================================== */
+
+export interface CursorPosition {
+  line_number: number;
+
+  column: number;
+}
+
+/* ==========================================
+   Cursor Selection
+========================================== */
+
+export interface CursorSelection {
+  anchor: CursorPosition;
+
+  head: CursorPosition;
+}
+
+/* ==========================================
+   Cursor Update Request
+========================================== */
+
+export interface CodeCursorUpdateRequest {
+  document_id: string;
+
+  position?: CursorPosition | null;
+
+  selection?: CursorSelection | null;
+
+  revision: number;
+
+  is_active: boolean;
+}
+
+/* ==========================================
+   Cursor Update Response
+========================================== */
+
+export interface CodeCursorUpdateResponse
+  extends CodeCursorUpdateRequest {
+  user_id: string;
+
+  full_name: string;
+
+  role: CollaborationParticipantRole;
+
+  color: string;
+
+  updated_at: string;
+}
+
+/* ==========================================
+   Collaboration Participant
+========================================== */
+
+export interface CollaborationParticipant {
+  user_id: string;
+
+  full_name: string;
+
+  role: CollaborationParticipantRole;
+
+  avatar_url?: string | null;
+
+  color: string;
+
+  is_online: boolean;
+
+  cursor?: CursorPosition | null;
+
+  selection?: CursorSelection | null;
+
+  last_active_at?: string | null;
+}
+
+/* ==========================================
+   Collaboration Presence
+========================================== */
+
+export interface CollaborationPresenceResponse {
+  document_id: string;
+
+  session_id: string;
+
+  participants: CollaborationParticipant[];
+
+  online_count: number;
+
+  server_time: string;
+}
+
+/* ==========================================
+   Document Save Request
+========================================== */
+
+export interface CodeDocumentSaveRequest {
+  expected_revision?: number | null;
+
+  create_snapshot?: boolean;
+}
+
+/* ==========================================
+   Document Save Response
+========================================== */
+
+export interface CodeDocumentSaveResponse {
+  document_id: string;
+
+  session_id: string;
+
+  revision: number;
+
+  sequence: number;
+
+  save_status: DocumentSaveStatus;
+
+  saved_at?: string | null;
+
+  snapshot_id?: string | null;
+
+  message: string;
+}
+
+/* ==========================================
+   Document Snapshot Response
+========================================== */
+
+export interface CodeSnapshotResponse {
+  id: string;
+
+  document_id: string;
+
+  snapshot_type: DocumentSnapshotType;
+
+  version: number;
+
+  revision: number;
+
+  sequence: number;
+
+  update_format: CollaborationUpdateFormat;
+
+  checksum: string;
+
+  created_by?: string | null;
+
+  created_at: string;
+
+  character_count: number;
+
+  line_count: number;
+
+  content_size_bytes: number;
+
+  crdt_state_size_bytes: number;
+
+  state_vector_size_bytes: number;
+}
+
+/* ==========================================
+   Snapshot Detail Response
+========================================== */
+
+export interface CodeSnapshotDetailResponse
+  extends CodeSnapshotResponse {
+  content: string;
+}
+
+/* ==========================================
+   Snapshot Query Parameters
+========================================== */
+
+export interface CodeSnapshotQueryParams {
+  page?: number;
+
+  page_size?: number;
+
+  snapshot_type?: DocumentSnapshotType | null;
+}
+
+/* ==========================================
+   Snapshot List Response
+========================================== */
+
+export interface CodeSnapshotListResponse {
+  document_id: string;
+
+  items: CodeSnapshotResponse[];
+
+  total: number;
+
+  page: number;
+
+  page_size: number;
+
+  total_pages: number;
+}
+
+/* ==========================================
+   Code Download Response
+========================================== */
+
+export interface CodeDownloadResponse {
+  document_id: string;
+
+  file_name: string;
+
+  programming_language: EditorLanguage;
+
+  content: string;
+
+  revision: number;
+
+  downloaded_at: string;
+}
+
+/* ==========================================
+   Document Status Response
+========================================== */
+
+export interface CodeDocumentStatusResponse {
+  document_id: string;
+
+  session_id: string;
+
+  status: DocumentStatus;
+
+  sync_status: DocumentSyncStatus;
+
+  save_status: DocumentSaveStatus;
+
+  revision: number;
+
+  sequence: number;
+
+  last_saved_at?: string | null;
+
+  server_time: string;
+}
+
+/* ==========================================
+   Collaboration Error Codes
+========================================== */
+
+export type CollaborationErrorCode =
+  | "document_not_found"
+  | "document_already_exists"
+  | "document_locked"
+  | "document_archived"
+  | "document_too_large"
+  | "invalid_document"
+  | "invalid_update"
+  | "update_too_large"
+  | "invalid_state_vector"
+  | "invalid_cursor"
+  | "invalid_awareness"
+  | "unsupported_language"
+  | "unsupported_update_format"
+  | "permission_denied"
+  | "session_not_active"
+  | "session_ended"
+  | "sync_failed"
+  | "sync_timeout"
+  | "save_failed"
+  | "save_timeout"
+  | "recovery_failed"
+  | "rate_limit_exceeded"
+  | "cache_capacity_exceeded"
+  | "service_unavailable"
+  | "internal_error";
+
+/* ==========================================
+   Collaboration Error Response
+========================================== */
+
+export interface CollaborationErrorResponse {
+  code: CollaborationErrorCode;
+
+  message: string;
+
+  document_id?: string | null;
+
+  client_update_id?: string | null;
+
+  recoverable: boolean;
+
+  server_time: string;
+}
+
+/* ==========================================
+   Collaboration WebSocket Events
+========================================== */
+
+export const COLLABORATION_EVENTS = Object.freeze({
+  SYNC_REQUEST: "code.sync_request",
+
+  SYNC_RESPONSE: "code.sync_response",
+
+  SYNC_CHUNK: "code.sync_chunk",
+
+  UPDATE: "code.update",
+
+  UPDATE_ACK: "code.update_ack",
+
+  CURSOR_UPDATE: "code.cursor_update",
+
+  PRESENCE: "code.presence",
+
+  ERROR: "code.error",
+} as const);
+
+export type CollaborationEventType =
+  (typeof COLLABORATION_EVENTS)[keyof typeof COLLABORATION_EVENTS];
+
+/* ==========================================
+   Local Pending Update
+========================================== */
+
+export interface PendingCodeUpdate {
+  clientUpdateId: string;
+
+  update: Uint8Array;
+
+  baseRevision: number;
+
+  createdAt: number;
+
+  retryCount: number;
+}
+
+/* ==========================================
+   Local Editor Statistics
+========================================== */
+
+export interface EditorStatistics {
+  characters: number;
+
+  lines: number;
+
+  bytes: number;
+}
+
+/* ==========================================
+   Calculate Editor Statistics
+========================================== */
+
+export function getEditorStatistics(
+  content: string,
+): EditorStatistics {
+  const normalized = content
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+
+  return {
+    characters: Array.from(content).length,
+
+    lines: normalized.split("\n").length,
+
+    bytes: new TextEncoder().encode(content).byteLength,
+  };
+}
+
+========== src/hooks/useCodeSnapshots.ts ==========
+
+import { useCallback, useEffect, useState } from "react";
+
+import { getCodeSnapshots } from "../api/collaboration";
+import type {
+  CodeSnapshotListResponse,
+  DocumentSnapshotType,
+} from "../types/collaboration";
+
+export interface UseCodeSnapshotsOptions {
+  sessionId: string;
+  documentId: string;
+  enabled: boolean;
+  canViewSnapshots: boolean;
+  pageSize?: number;
+}
+
+const EMPTY_SNAPSHOTS: CodeSnapshotListResponse["items"] = [];
+
+interface SnapshotRequestState {
+  key: string;
+  data: CodeSnapshotListResponse | null;
+  error: string | null;
+  isLoading: boolean;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error && error.message
+    ? error.message
+    : "Unable to load document snapshots.";
+}
+
+export function useCodeSnapshots({
+  sessionId,
+  documentId,
+  enabled,
+  canViewSnapshots,
+  pageSize = 20,
+}: UseCodeSnapshotsOptions) {
+  const normalizedPageSize = Number.isSafeInteger(pageSize)
+    ? Math.min(100, Math.max(1, pageSize))
+    : 20;
+
+  const scope = JSON.stringify([sessionId, documentId, normalizedPageSize]);
+  const [query, setQuery] = useState<{
+    scope: string;
+    page: number;
+    snapshotType: DocumentSnapshotType | null;
+  }>({ scope, page: 1, snapshotType: null });
+  const page = query.scope === scope ? query.page : 1;
+  const snapshotType = query.scope === scope ? query.snapshotType : null;
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [request, setRequest] = useState<SnapshotRequestState | null>(null);
+
+  const canLoad = Boolean(enabled && canViewSnapshots && sessionId && documentId);
+  const key = JSON.stringify([scope, page, snapshotType, refreshVersion, canLoad]);
+  const current = canLoad && request?.key === key ? request : null;
+  const data = current?.data ?? null;
+  const totalPages = data?.total_pages ?? 0;
+
+  useEffect(() => {
+    if (!canLoad) {
+      setRequest(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    setRequest({ key, data: null, error: null, isLoading: true });
+
+    async function loadSnapshots(): Promise<void> {
+      try {
+        const response = await getCodeSnapshots(
+          sessionId,
+          { page, page_size: normalizedPageSize, snapshot_type: snapshotType },
+          { signal: controller.signal },
+        );
+
+        if (!active || controller.signal.aborted) return;
+
+        if (response.document_id !== documentId) {
+          throw new Error("Snapshot history document mismatch.");
+        }
+
+        if (
+          !Number.isSafeInteger(response.total) || response.total < 0 ||
+          !Number.isSafeInteger(response.total_pages) || response.total_pages < 0 ||
+          !Number.isSafeInteger(response.page) || response.page < 1 ||
+          response.page_size !== normalizedPageSize ||
+          response.items.length > normalizedPageSize
+        ) {
+          throw new Error("Invalid snapshot pagination response.");
+        }
+
+        const lastPage = Math.max(1, response.total_pages);
+        if (page > lastPage) {
+          setQuery({ scope, page: lastPage, snapshotType });
+          return;
+        }
+
+        if (response.page !== page) {
+          throw new Error("Unexpected snapshot page received.");
+        }
+
+        setRequest({ key, data: response, error: null, isLoading: false });
+      } catch (error) {
+        if (!active || controller.signal.aborted) return;
+        setRequest({ key, data: null, error: getErrorMessage(error), isLoading: false });
+      }
+    }
+
+    void loadSnapshots();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [canLoad, key, scope, sessionId, documentId, page, normalizedPageSize, snapshotType]);
+
+  const setPage = useCallback((nextPage: number) => {
+    if (!canLoad || !Number.isSafeInteger(nextPage) || nextPage < 1) return;
+    if (nextPage > Math.max(1, totalPages)) return;
+    setQuery({ scope, page: nextPage, snapshotType });
+  }, [canLoad, scope, snapshotType, totalPages]);
+
+  const setSnapshotType = useCallback((nextType: DocumentSnapshotType | null) => {
+    setQuery({ scope, page: 1, snapshotType: nextType });
+  }, [scope]);
+
+  const refresh = useCallback(() => {
+    if (canLoad) setRefreshVersion((value) => value + 1);
+  }, [canLoad]);
+
+  return {
+    snapshots: data?.items ?? EMPTY_SNAPSHOTS,
+    total: data?.total ?? 0,
+    page,
+    pageSize: normalizedPageSize,
+    totalPages,
+    snapshotType,
+    isLoading: canLoad && (current === null || current.isLoading),
+    error: current?.error ?? null,
+    canLoad,
+    hasPreviousPage: canLoad && data !== null && page > 1,
+    hasNextPage: canLoad && data !== null && page < totalPages,
+    setPage,
+    setSnapshotType,
+    refresh,
+  };
+}
+
+export default useCodeSnapshots;
+
+========== D:\mentor-student-platform\frontend\src\config\monaco.ts ==========
+
+
+import * as monaco from "monaco-editor";
+
+import { loader } from "@monaco-editor/react";
+
+import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
+
+import TypeScriptWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
+
+/* ==========================================
+   Monaco Editor Environment
+========================================== */
+
+interface MonacoWorkerEnvironment {
+  getWorker(
+    moduleId: string,
+    label: string,
+  ): Worker;
+}
+
+type MonacoGlobalScope = typeof globalThis & {
+  MonacoEnvironment?: MonacoWorkerEnvironment;
+};
+
+/* ==========================================
+   Configuration State
+========================================== */
+
+let isConfigured = false;
+
+/* ==========================================
+   Configure Monaco Web Workers
+========================================== */
+
+export function configureMonaco(): void {
+  if (isConfigured) {
+    return;
+  }
+
+  const scope =
+    globalThis as MonacoGlobalScope;
+
+  scope.MonacoEnvironment = {
+    getWorker(
+      _moduleId: string,
+      label: string,
+    ): Worker {
+      switch (label) {
+        case "typescript":
+        case "javascript":
+          return new TypeScriptWorker();
+
+        default:
+          return new EditorWorker();
+      }
+    },
+  };
+
+  /* ========================================
+     Use Locally Installed Monaco
+  ======================================== */
+
+  loader.config({
+    monaco,
+  });
+
+  isConfigured = true;
+}
+
+/* ==========================================
+   Configuration Status
+========================================== */
+
+export function isMonacoConfigured(): boolean {
+  return isConfigured;
+}
+
+/* ==========================================
+   Monaco Editor Themes
+========================================== */
+
+export const MONACO_THEMES = Object.freeze({
+  LIGHT: "mentor-student-light",
+
+  DARK: "mentor-student-dark",
+} as const);
+
+/* ==========================================
+   Register Custom Editor Themes
+========================================== */
+
+export function registerMonacoThemes(): void {
+  monaco.editor.defineTheme(
+    MONACO_THEMES.LIGHT,
+    {
+      base: "vs",
+
+      inherit: true,
+
+      rules: [],
+
+      colors: {
+        "editor.background": "#FFFFFF",
+
+        "editor.foreground": "#1F2937",
+
+        "editorLineNumber.foreground":
+          "#9CA3AF",
+
+        "editorLineNumber.activeForeground":
+          "#374151",
+
+        "editorCursor.foreground":
+          "#6366F1",
+
+        "editor.selectionBackground":
+          "#6366F130",
+
+        "editor.inactiveSelectionBackground":
+          "#6366F115",
+
+        "editor.lineHighlightBackground":
+          "#F8FAFC",
+
+        "editorIndentGuide.background1":
+          "#E5E7EB",
+
+        "editorIndentGuide.activeBackground1":
+          "#CBD5E1",
+
+        "editorWhitespace.foreground":
+          "#D1D5DB",
+
+        "editorGutter.background":
+          "#FFFFFF",
+
+        "editorWidget.background":
+          "#FFFFFF",
+
+        "editorWidget.border":
+          "#E5E7EB",
+
+        "editorSuggestWidget.background":
+          "#FFFFFF",
+
+        "editorSuggestWidget.border":
+          "#E5E7EB",
+
+        "editorSuggestWidget.selectedBackground":
+          "#EEF2FF",
+
+        "scrollbarSlider.background":
+          "#94A3B840",
+
+        "scrollbarSlider.hoverBackground":
+          "#94A3B870",
+
+        "scrollbarSlider.activeBackground":
+          "#94A3B890",
+      },
+    },
+  );
+
+  monaco.editor.defineTheme(
+    MONACO_THEMES.DARK,
+    {
+      base: "vs-dark",
+
+      inherit: true,
+
+      rules: [],
+
+      colors: {
+        "editor.background": "#18181B",
+
+        "editor.foreground": "#E4E4E7",
+
+        "editorLineNumber.foreground":
+          "#52525B",
+
+        "editorLineNumber.activeForeground":
+          "#D4D4D8",
+
+        "editorCursor.foreground":
+          "#A78BFA",
+
+        "editor.selectionBackground":
+          "#8B5CF640",
+
+        "editor.inactiveSelectionBackground":
+          "#8B5CF620",
+
+        "editor.lineHighlightBackground":
+          "#FFFFFF05",
+
+        "editorIndentGuide.background1":
+          "#27272A",
+
+        "editorIndentGuide.activeBackground1":
+          "#52525B",
+
+        "editorWhitespace.foreground":
+          "#3F3F46",
+
+        "editorGutter.background":
+          "#18181B",
+
+        "editorWidget.background":
+          "#27272A",
+
+        "editorWidget.border":
+          "#3F3F46",
+
+        "editorSuggestWidget.background":
+          "#27272A",
+
+        "editorSuggestWidget.border":
+          "#3F3F46",
+
+        "editorSuggestWidget.selectedBackground":
+          "#8B5CF630",
+
+        "scrollbarSlider.background":
+          "#71717A30",
+
+        "scrollbarSlider.hoverBackground":
+          "#71717A60",
+
+        "scrollbarSlider.activeBackground":
+          "#71717A90",
+      },
+    },
+  );
+}
+
+/* ==========================================
+   Default Editor Options
+========================================== */
+
+export const DEFAULT_MONACO_OPTIONS:
+  monaco.editor.IStandaloneEditorConstructionOptions =
+  {
+    automaticLayout: true,
+
+    fontFamily:
+      '"SF Mono", "JetBrains Mono", ' +
+      '"Fira Code", Consolas, monospace',
+
+    fontSize: 14,
+
+    fontWeight: "400",
+
+    fontLigatures: true,
+
+    lineHeight: 24,
+
+    tabSize: 4,
+
+    insertSpaces: true,
+
+    detectIndentation: false,
+
+    lineNumbers: "on",
+
+    lineNumbersMinChars: 3,
+
+    glyphMargin: false,
+
+    folding: true,
+
+    foldingHighlight: true,
+
+    showFoldingControls: "mouseover",
+
+    minimap: {
+      enabled: false,
+    },
+
+    scrollbar: {
+      vertical: "auto",
+
+      horizontal: "auto",
+
+      verticalScrollbarSize: 8,
+
+      horizontalScrollbarSize: 8,
+
+      useShadows: false,
+    },
+
+    padding: {
+      top: 16,
+
+      bottom: 16,
+    },
+
+    scrollBeyondLastLine: false,
+
+    smoothScrolling: true,
+
+    cursorBlinking: "smooth",
+
+    cursorSmoothCaretAnimation: "on",
+
+    cursorStyle: "line",
+
+    cursorWidth: 2,
+
+    renderLineHighlight: "line",
+
+    renderWhitespace: "selection",
+
+    roundedSelection: true,
+
+    wordWrap: "off",
+
+    wrappingIndent: "same",
+
+    bracketPairColorization: {
+      enabled: true,
+    },
+
+    guides: {
+      indentation: true,
+
+      highlightActiveIndentation: true,
+
+      bracketPairs: true,
+    },
+
+    autoClosingBrackets: "languageDefined",
+
+    autoClosingQuotes: "languageDefined",
+
+    autoSurround: "languageDefined",
+
+    formatOnPaste: false,
+
+    formatOnType: false,
+
+    quickSuggestions: true,
+
+    suggestOnTriggerCharacters: true,
+
+    acceptSuggestionOnEnter: "on",
+
+    snippetSuggestions: "inline",
+
+    parameterHints: {
+      enabled: true,
+    },
+
+    /* ========================================
+       Monaco 0.58.0 Compatible Hover Options
+    ======================================== */
+
+    hover: {
+      enabled: "on",
+
+      delay: 300,
+    },
+
+    contextmenu: true,
+
+    mouseWheelZoom: true,
+
+    links: false,
+
+    dragAndDrop: false,
+
+    stickyScroll: {
+      enabled: false,
+    },
+
+    overviewRulerLanes: 0,
+
+    overviewRulerBorder: false,
+
+    renderValidationDecorations: "on",
+
+    readOnly: true,
+
+    domReadOnly: true,
+
+    accessibilitySupport: "auto",
+
+    ariaLabel: "Collaborative code editor",
+  };
+
+/* ==========================================
+   Initialize Monaco
+========================================== */
+
+export function initializeMonaco(): void {
+  configureMonaco();
+
+  registerMonacoThemes();
+}
+
+/* ==========================================
+   Exports
+========================================== */
+
+export { monaco };
+
+export default initializeMonaco;
+
+========== D:\mentor-student-platform\frontend\src\services\collaboration\monacoBinding.ts ==========
+
+
+import type * as monaco from "monaco-editor";
+
+import type * as Y from "yjs";
+
+import {
+  prepareEditorChanges,
+} from "../../utils/editorChanges";
+
+import type {
+  EditorTextChange,
+} from "../../utils/editorChanges";
+
+/* ==========================================
+   Monaco Binding Options
+========================================== */
+
+export interface MonacoBindingOptions {
+  editor: monaco.editor.IStandaloneCodeEditor;
+
+  yText: Y.Text;
+
+  applyEditorChanges: (
+    changes: readonly EditorTextChange[],
+  ) => boolean;
+
+  canEdit: () => boolean;
+
+  onError?: (error: Error) => void;
+}
+
+/* ==========================================
+   Validated Monaco Yjs Binding
+========================================== */
+
+export class MonacoBinding {
+  private readonly options: MonacoBindingOptions;
+
+  private readonly editor:
+    monaco.editor.IStandaloneCodeEditor;
+
+  private readonly model:
+    monaco.editor.ITextModel;
+
+  private readonly yText: Y.Text;
+
+  private readonly disposables:
+    monaco.IDisposable[] = [];
+
+  private destroyed = false;
+
+  private applyingRemoteChanges = false;
+
+  private applyingLocalChanges = false;
+
+  private readOnly = true;
+
+  private failed = false;
+
+  /* ========================================
+     Constructor
+  ======================================== */
+
+  constructor(options: MonacoBindingOptions) {
+    this.options = options;
+
+    this.editor = options.editor;
+
+    this.yText = options.yText;
+
+    const model = this.editor.getModel();
+
+    if (!model || model.isDisposed()) {
+      throw new Error(
+        "Monaco editor model is unavailable.",
+      );
+    }
+
+    if (!this.yText.doc) {
+      throw new Error(
+        "Shared Yjs document is unavailable.",
+      );
+    }
+
+    this.model = model;
+
+    this.setReadOnly(true);
+
+    try {
+      this.synchronizeModel();
+
+      this.yText.observe(
+        this.handleSharedTextChange,
+      );
+
+      this.disposables.push(
+        this.model.onDidChangeContent(
+          this.handleModelChange,
+        ),
+      );
+
+      this.disposables.push(
+        this.model.onWillDispose(() => {
+          this.destroy();
+        }),
+      );
+
+      this.disposables.push(
+        this.editor.onDidDispose(() => {
+          this.destroy();
+        }),
+      );
+
+      this.disposables.push(
+        this.editor.onDidChangeModel(() => {
+          this.destroy();
+        }),
+      );
+
+      this.yText.doc.on(
+        "destroy",
+        this.handleDocumentDestroy,
+      );
+    } catch (error) {
+      this.destroy();
+
+      throw error;
+    }
+  }
+
+  /* ========================================
+     Error Reporting
+  ======================================== */
+
+  private reportError(error: unknown): void {
+    const normalized =
+      error instanceof Error
+        ? error
+        : new Error(String(error));
+
+    this.options.onError?.(normalized);
+  }
+
+  /* ========================================
+     Validate Model Lifecycle
+  ======================================== */
+
+  private isActive(): boolean {
+    return (
+      !this.destroyed &&
+      !this.model.isDisposed() &&
+      this.editor.getModel() === this.model
+    );
+  }
+
+  /* ========================================
+     Validate Line Endings
+
+     Monaco normalizes line endings.
+     Reject unsupported content rather than
+     silently changing the shared document.
+  ======================================== */
+
+  private validateLineEndings(
+    content: string,
+  ): void {
+    if (content.includes("\r")) {
+      throw new Error(
+        "Collaborative editing currently requires LF line endings.",
+      );
+    }
+  }
+
+  /* ========================================
+     Synchronize Monaco From Yjs
+  ======================================== */
+
+  private synchronizeModel(): void {
+    if (!this.isActive()) {
+      return;
+    }
+
+    const content = this.yText.toString();
+
+    this.validateLineEndings(content);
+
+    if (this.model.getValue() === content) {
+      return;
+    }
+
+    this.applyingRemoteChanges = true;
+
+    try {
+      const selections =
+        this.editor.getSelections();
+
+      const scrollTop =
+        this.editor.getScrollTop();
+
+      const scrollLeft =
+        this.editor.getScrollLeft();
+
+      this.model.setValue(content);
+
+      if (this.model.getValue() !== content) {
+        throw new Error(
+          "Monaco content differs from the shared document.",
+        );
+      }
+
+      if (selections?.length) {
+        this.editor.setSelections(selections);
+      }
+
+      this.editor.setScrollPosition({
+        scrollTop,
+        scrollLeft,
+      });
+    } finally {
+      this.applyingRemoteChanges = false;
+    }
+  }
+
+  /* ========================================
+     Handle Incoming Yjs Changes
+  ======================================== */
+
+  private readonly handleSharedTextChange =
+    (): void => {
+      if (
+        !this.isActive() ||
+        this.applyingLocalChanges
+      ) {
+        return;
+      }
+
+      try {
+        this.synchronizeModel();
+      } catch (error) {
+        this.failed = true;
+
+        this.setReadOnly(true);
+
+        this.reportError(error);
+      }
+    };
+
+  /* ========================================
+     Handle Local Monaco Changes
+  ======================================== */
+
+  private readonly handleModelChange = (
+    event: monaco.editor.IModelContentChangedEvent,
+  ): void => {
+    if (
+      !this.isActive() ||
+      this.applyingRemoteChanges ||
+      this.applyingLocalChanges
+    ) {
+      return;
+    }
+
+    try {
+      if (
+        this.readOnly ||
+        this.failed ||
+        !this.options.canEdit()
+      ) {
+        throw new Error(
+          "Document is read-only.",
+        );
+      }
+
+      const currentContent =
+        this.yText.toString();
+
+      const modelContent =
+        this.model.getValue();
+
+      this.validateLineEndings(currentContent);
+
+      this.validateLineEndings(modelContent);
+
+      if (event.isEolChange) {
+        throw new Error(
+          "Changing document line endings is not supported.",
+        );
+      }
+
+      const changes: EditorTextChange[] =
+        event.changes.map((change) => ({
+          rangeOffset: change.rangeOffset,
+
+          rangeLength: change.rangeLength,
+
+          text: change.text,
+        }));
+
+      const prepared = prepareEditorChanges(
+        currentContent,
+        changes,
+      );
+
+      if (prepared.content !== modelContent) {
+        throw new Error(
+          "Editor changes do not match the shared document.",
+        );
+      }
+
+      if (!prepared.hasChanges) {
+        return;
+      }
+
+      this.applyingLocalChanges = true;
+
+      try {
+        const applied =
+          this.options.applyEditorChanges(
+            prepared.changes,
+          );
+
+        if (
+          !applied ||
+          this.yText.toString() !== modelContent
+        ) {
+          throw new Error(
+            "Unable to apply editor changes.",
+          );
+        }
+
+        if (!this.options.canEdit()) {
+          this.setReadOnly(true);
+        }
+      } finally {
+        this.applyingLocalChanges = false;
+      }
+    } catch (error) {
+      try {
+        this.synchronizeModel();
+
+        if (!this.options.canEdit()) {
+          this.setReadOnly(true);
+        }
+      } catch (recoveryError) {
+        this.failed = true;
+
+        this.setReadOnly(true);
+
+        this.reportError(recoveryError);
+      }
+
+      this.reportError(error);
+    }
+  };
+
+  /* ========================================
+     Update Editing Permissions
+  ======================================== */
+
+  setReadOnly(value: boolean): void {
+    if (!this.isActive()) {
+      return;
+    }
+
+    this.readOnly =
+      value ||
+      this.failed ||
+      !this.options.canEdit();
+
+    this.editor.updateOptions({
+      readOnly: this.readOnly,
+
+      domReadOnly: this.readOnly,
+    });
+  }
+
+  /* ========================================
+     Retrieve Binding Status
+  ======================================== */
+
+  isReadOnly(): boolean {
+    return (
+      this.destroyed ||
+      this.failed ||
+      this.readOnly ||
+      !this.options.canEdit()
+    );
+  }
+
+  /* ========================================
+     Handle Yjs Document Destruction
+  ======================================== */
+
+  private readonly handleDocumentDestroy =
+    (): void => {
+      this.destroy();
+    };
+
+  /* ========================================
+     Destroy Monaco Binding
+  ======================================== */
+
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.setReadOnly(true);
+
+    this.destroyed = true;
+
+    this.readOnly = true;
+
+    this.yText.unobserve(
+      this.handleSharedTextChange,
+    );
+
+    this.yText.doc?.off(
+      "destroy",
+      this.handleDocumentDestroy,
+    );
+
+    for (const disposable of this.disposables) {
+      disposable.dispose();
+    }
+
+    this.disposables.length = 0;
+  }
+}
+
+export default MonacoBinding;

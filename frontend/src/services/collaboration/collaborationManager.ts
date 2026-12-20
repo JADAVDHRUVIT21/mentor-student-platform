@@ -18,6 +18,10 @@ import {
   validateStateVector,
 } from "../../utils/collaborationBinary";
 
+import { prepareEditorChanges } from "../../utils/editorChanges";
+
+import type { EditorTextChange } from "../../utils/editorChanges";
+
 /* ==========================================
    Transaction Origins
 ========================================== */
@@ -436,6 +440,102 @@ export class CollaborationManager {
     validateDocumentState(update);
 
     return update;
+  }
+
+  /* ========================================
+     Apply Validated Local Editor Changes
+  ======================================== */
+
+  applyEditorChanges(
+    changes: readonly EditorTextChange[],
+  ): boolean {
+    this.ensureActive();
+
+    if (!this.canEdit()) {
+      throw new Error("Document is read-only.");
+    }
+
+    const prepared = prepareEditorChanges(
+      this.getContent(),
+      changes,
+    );
+
+    if (!prepared.hasChanges) {
+      return false;
+    }
+
+    const temporaryDocument = new Y.Doc();
+
+    try {
+      const currentState = this.getDocumentState();
+      const currentStateVector = this.getStateVector();
+
+      Y.applyUpdate(temporaryDocument, currentState);
+
+      const temporaryText = temporaryDocument.getText(
+        COLLABORATION_CONFIG.DOCUMENT_ROOT,
+      );
+
+      temporaryDocument.transact(() => {
+        for (const change of prepared.changes) {
+          if (change.rangeLength > 0) {
+            temporaryText.delete(
+              change.rangeOffset,
+              change.rangeLength,
+            );
+          }
+
+          if (change.text.length > 0) {
+            temporaryText.insert(
+              change.rangeOffset,
+              change.text,
+            );
+          }
+        }
+      }, COLLABORATION_ORIGINS.LOCAL);
+
+      const nextContent = temporaryText.toString();
+      validateSourceCode(nextContent);
+
+      if (nextContent !== prepared.content) {
+        throw new Error(
+          "Editor changes produced an unexpected document state.",
+        );
+      }
+
+      validateDocumentState(
+        Y.encodeStateAsUpdate(temporaryDocument),
+      );
+
+      validateStateVector(
+        Y.encodeStateVector(temporaryDocument),
+      );
+
+      const update = Y.encodeStateAsUpdate(
+        temporaryDocument,
+        currentStateVector,
+      );
+
+      validateUpdate(update);
+
+      this.ensureActive();
+
+      if (!this.canEdit()) {
+        throw new Error(
+          "Document editing is currently unavailable.",
+        );
+      }
+
+      Y.applyUpdate(
+        this.document,
+        update,
+        COLLABORATION_ORIGINS.LOCAL,
+      );
+
+      return true;
+    } finally {
+      temporaryDocument.destroy();
+    }
   }
 
   /* ========================================

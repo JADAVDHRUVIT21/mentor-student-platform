@@ -2,9 +2,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import (
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -60,6 +64,8 @@ class Settings(BaseSettings):
         default="",
         repr=False,
     )
+
+    DEV_AUTO_CONFIRM_SIGNUP: bool = False
 
     # ==========================================
     # Supabase Storage settings
@@ -222,6 +228,32 @@ class Settings(BaseSettings):
             )
 
         return SecretStr(secret_key)
+
+    @model_validator(mode="after")
+    def validate_dev_auto_confirm_signup(self) -> "Settings":
+
+        if not self.DEV_AUTO_CONFIRM_SIGNUP:
+            return self
+
+        if self.APP_ENV != "development":
+            raise ValueError(
+                "DEV_AUTO_CONFIRM_SIGNUP can only be enabled "
+                "when APP_ENV is development."
+            )
+
+        if not self.SUPABASE_URL.strip():
+            raise ValueError(
+                "SUPABASE_URL is required when "
+                "DEV_AUTO_CONFIRM_SIGNUP is enabled."
+            )
+
+        if not self.SUPABASE_SECRET_KEY.get_secret_value():
+            raise ValueError(
+                "SUPABASE_SECRET_KEY is required when "
+                "DEV_AUTO_CONFIRM_SIGNUP is enabled."
+            )
+
+        return self
 
     # ==========================================
     # Storage bucket validation

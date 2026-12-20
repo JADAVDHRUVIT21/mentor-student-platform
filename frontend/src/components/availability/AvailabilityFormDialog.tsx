@@ -37,6 +37,13 @@ import {
 
 import { normalizeApiError } from "../../utils/apiError";
 
+import {
+  AVAILABILITY_SCHEDULE_RULES,
+  getAvailabilityRequestErrorMessage,
+  getNextAvailabilityRange,
+  validateAvailabilitySchedule,
+} from "../../utils/availabilitySchedule";
+
 import { cn } from "../../utils/cn";
 
 // ============================================================
@@ -47,6 +54,8 @@ export interface AvailabilityFormDialogProps {
   isOpen: boolean;
 
   availability?: MentorAvailabilityResponse | null;
+
+  existingAvailabilitySlots: readonly MentorAvailabilityResponse[];
 
   isSubmitting?: boolean;
 
@@ -90,18 +99,11 @@ function toLocalDateTime(value: string | Date): string {
   );
 }
 
-function getDefaultFormValues(): AvailabilityFormValues {
-  const start = new Date();
-
-  start.setSeconds(0, 0);
-
-  start.setMinutes(
-    Math.floor(start.getMinutes() / 30) * 30 + 30,
-  );
-
-  const end = new Date(
-    start.getTime() + 60 * 60 * 1000,
-  );
+function getDefaultFormValues(
+  existingSlots: readonly MentorAvailabilityResponse[],
+): AvailabilityFormValues {
+  const { start, end } =
+    getNextAvailabilityRange(existingSlots);
 
   return {
     startTime: toLocalDateTime(start),
@@ -111,6 +113,7 @@ function getDefaultFormValues(): AvailabilityFormValues {
 
 function getInitialFormValues(
   availability?: MentorAvailabilityResponse | null,
+  existingSlots: readonly MentorAvailabilityResponse[] = [],
 ): AvailabilityFormValues {
   if (availability) {
     return {
@@ -124,7 +127,7 @@ function getInitialFormValues(
     };
   }
 
-  return getDefaultFormValues();
+  return getDefaultFormValues(existingSlots);
 }
 
 function getDurationMinutes(
@@ -212,6 +215,7 @@ const SECONDARY_BUTTON_CLASS_NAME = cn(
 
 function AvailabilityFormContent({
   availability,
+  existingAvailabilitySlots,
   isSubmitting = false,
   onClose,
   onCreate,
@@ -232,7 +236,10 @@ function AvailabilityFormContent({
 
   const [values, setValues] =
     useState<AvailabilityFormValues>(() =>
-      getInitialFormValues(availability),
+      getInitialFormValues(
+        availability,
+        existingAvailabilitySlots,
+      ),
     );
 
   const [error, setError] =
@@ -251,6 +258,16 @@ function AvailabilityFormContent({
     Intl.DateTimeFormat()
       .resolvedOptions()
       .timeZone;
+
+  const maximumScheduleTime = toLocalDateTime(
+    new Date(
+      new Date().getTime() +
+        AVAILABILITY_SCHEDULE_RULES.MAX_ADVANCE_DAYS *
+          24 *
+          60 *
+          60_000,
+    ),
+  );
 
   // ==========================================================
   // NATIVE DIALOG LIFECYCLE
@@ -390,17 +407,10 @@ function AvailabilityFormContent({
         values.endTime,
       );
 
-      if (start.getTime() <= Date.now()) {
-        throw new Error(
-          "The start time must be in the future.",
-        );
-      }
-
-      if (end.getTime() <= start.getTime()) {
-        throw new Error(
-          "The end time must be after the start time.",
-        );
-      }
+      validateAvailabilitySchedule(
+        start.toISOString(),
+        end.toISOString(),
+      );
     } catch (validationError) {
       setError(
         validationError instanceof Error
@@ -457,8 +467,12 @@ function AvailabilityFormContent({
         normalizeApiError(requestError);
 
       setError(
-        normalized.message ||
-          "Unable to save availability.",
+        getAvailabilityRequestErrorMessage(
+          requestError,
+          normalized.status,
+          normalized.message ||
+            "Unable to save availability.",
+        ),
       );
     } finally {
       submittingRef.current = false;
@@ -563,6 +577,7 @@ function AvailabilityFormContent({
                 handleStartChange(event.target.value)
               }
               min={toLocalDateTime(new Date())}
+              max={maximumScheduleTime}
               step={60}
               required
               disabled={busy}
@@ -593,6 +608,7 @@ function AvailabilityFormContent({
                 handleEndChange(event.target.value)
               }
               min={values.startTime || undefined}
+              max={maximumScheduleTime}
               step={60}
               required
               disabled={busy}
@@ -675,9 +691,9 @@ function AvailabilityFormContent({
 
             <p className="text-xs leading-relaxed">
               Times are displayed in your local time
-              zone. The server validates slot duration,
-              overlapping schedules and existing
-              session bookings.
+              zone. Slots must last 15 to 120 minutes,
+              be within the next 30 days and not overlap
+              another slot or session.
             </p>
           </div>
 

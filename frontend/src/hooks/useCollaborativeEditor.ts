@@ -1,14 +1,20 @@
 import {
   useCallback,
-  useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 
 import type * as Y from "yjs";
 
+import { downloadEditorSource } from "../utils/editorDownload";
+
+import type { EditorTextChange } from "../utils/editorChanges";
+
 import {
-  getCodeDocument,
+  initializeCodeDocument,
+  downloadCodeDocument,
   saveCodeDocument,
 } from "../api/collaboration";
 
@@ -137,11 +143,27 @@ export function useCollaborativeEditor({
   const documentRef =
     useRef<CodeDocumentResponse | null>(null);
 
-  const canEditRef = useRef(canEdit);
+  const accessRef = useRef({ canEdit, socketStatus });
+  const activeScopeRef = useRef<object | null>(null);
+  const saveGenerationRef = useRef(0);
+  const readyRef = useRef(false);
+
+  const canEditCurrentDocument = useCallback((): boolean => {
+    const current = documentRef.current;
+    const granted = permissionsRef.current;
+    return accessRef.current.canEdit === true &&
+      accessRef.current.socketStatus === "connected" &&
+      granted.can_view === true &&
+      granted.can_edit === true &&
+      granted.can_sync === true &&
+      current?.status === "active" &&
+      current.is_editable === true;
+  }, []);
 
   const lifecycleRef = useRef(0);
 
   const manualSaveRef = useRef(false);
+  const downloadRef = useRef<AbortController | null>(null);
 
   /* ========================================
      Document State
@@ -214,6 +236,8 @@ export function useCollaborativeEditor({
   const [isReady, setIsReady] =
     useState(false);
 
+  const [isDownloading, setIsDownloading] = useState(false);
+
   const [isSaving, setIsSaving] =
     useState(false);
 
@@ -230,22 +254,37 @@ export function useCollaborativeEditor({
      Keep Editing Permission Updated
   ======================================== */
 
-  useEffect(() => {
-    canEditRef.current = canEdit;
+  const scope = useMemo(
+    () => ({ sessionId, userId, socket, enabled, reloadKey }),
+    [sessionId, userId, socket, enabled, reloadKey],
+  );
 
+  useLayoutEffect(() => {
+    if (!canEdit || socketStatus !== "connected") {
+      saveGenerationRef.current += 1;
+    }
+    accessRef.current = { canEdit, socketStatus };
     servicesRef.current?.refreshPermissions();
-  }, [canEdit]);
+  }, [canEdit, socketStatus]);
+
+  const cancelDownload = useCallback(() => {
+    downloadRef.current?.abort();
+    downloadRef.current = null;
+    setIsDownloading(false);
+  }, []);
 
   /* ========================================
      Initialize Collaboration Lifecycle
   ======================================== */
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    activeScopeRef.current = scope;
     const lifecycle = ++lifecycleRef.current;
 
     const controller = new AbortController();
 
     let disposed = false;
+    let roomTerminated = false;
 
     let syncGeneration = 0;
 
@@ -270,7 +309,8 @@ export function useCollaborativeEditor({
 
     const isActive = (): boolean =>
       !disposed &&
-      lifecycleRef.current === lifecycle;
+      lifecycleRef.current === lifecycle &&
+      activeScopeRef.current === scope;
 
     /* Reset previous document state */
 
@@ -283,6 +323,8 @@ export function useCollaborativeEditor({
     };
 
     manualSaveRef.current = false;
+    saveGenerationRef.current += 1;
+    cancelDownload();
 
     setDocument(null);
 
@@ -312,6 +354,7 @@ export function useCollaborativeEditor({
     setRemoteCursors([]);
 
     setIsEditable(false);
+    readyRef.current = false;
     setIsReady(false);
     setIsSaving(false);
 
@@ -326,7 +369,7 @@ export function useCollaborativeEditor({
     ) {
       setIsLoading(false);
 
-      return;
+      return () => { activeScopeRef.current = null; };
     }
 
     const activeSocket = socket;
@@ -370,22 +413,13 @@ export function useCollaborativeEditor({
         return;
       }
 
-      const currentDocument =
-        documentRef.current;
-
-      const currentPermissions =
-        permissionsRef.current;
-
       const editable =
+        !roomTerminated &&
         synchronizationReady &&
         !localUpdateFailed &&
         activeSocket.isConnected() &&
         manager.isSynchronized() &&
-        canEditRef.current &&
-        currentPermissions.can_edit &&
-        currentPermissions.can_sync &&
-        currentDocument?.status === "active" &&
-        currentDocument.is_editable === true &&
+        canEditCurrentDocument() &&
         updates?.getSaveStatus() !== "failed";
 
       manager.setEditable(editable);
@@ -402,6 +436,7 @@ export function useCollaborativeEditor({
     const synchronize = (): void => {
       if (
         !isActive() ||
+        roomTerminated ||
         !manager ||
         !sync ||
         !updates
@@ -418,22 +453,25 @@ export function useCollaborativeEditor({
       }
 
       syncGeneration += 1;
+      saveGenerationRef.current += 1;
+      cancelDownload();
 
       synchronizationReady = false;
 
       disableEditing();
 
+      readyRef.current = false;
       setIsReady(false);
 
       setSyncProgress(0);
 
-      if (!activeSocket.isConnected()) {
+      if (accessRef.current.socketStatus !== "connected" || !activeSocket.isConnected()) {
         setSyncStatus("out_of_sync");
 
         return;
       }
 
-      if (!permissionsRef.current.can_sync) {
+      if (!permissionsRef.current.can_view || !permissionsRef.current.can_sync) {
         setSyncStatus("failed");
 
         reportError(
@@ -456,8 +494,11 @@ export function useCollaborativeEditor({
 
     const disconnect = (): void => {
       if (!isActive()) return;
+      previousConnection = false;
 
       syncGeneration += 1;
+      saveGenerationRef.current += 1;
+      cancelDownload();
 
       synchronizationReady = false;
 
@@ -469,6 +510,7 @@ export function useCollaborativeEditor({
 
       presence?.markDisconnected();
 
+      readyRef.current = false;
       setIsReady(false);
 
       setSyncProgress(0);
@@ -481,10 +523,10 @@ export function useCollaborativeEditor({
     ====================================== */
 
     const checkConnection = (): void => {
-      if (!isActive()) return;
+      if (!isActive() || roomTerminated) return;
 
       const connected =
-        activeSocket.isConnected();
+        accessRef.current.socketStatus === "connected" && activeSocket.isConnected();
 
       if (connected === previousConnection) {
         return;
@@ -505,7 +547,7 @@ export function useCollaborativeEditor({
 
     const initialize = async (): Promise<void> => {
       try {
-        const response = await getCodeDocument(
+        const response = await initializeCodeDocument(
           sessionId,
           {
             signal: controller.signal,
@@ -514,7 +556,11 @@ export function useCollaborativeEditor({
 
         if (!isActive()) return;
 
-        if (!response.permissions.can_view) {
+        if (response.document.session_id !== sessionId || !response.document.id) {
+          throw new Error("Document response session mismatch.");
+        }
+
+        if (response.permissions.can_view !== true) {
           throw new Error(
             "You do not have permission to view this document.",
           );
@@ -524,11 +570,18 @@ export function useCollaborativeEditor({
           response.document;
 
         permissionsRef.current =
-          response.permissions;
+          {
+            can_view: response.permissions.can_view === true,
+            can_edit: response.permissions.can_edit === true,
+            can_sync: response.permissions.can_sync === true,
+            can_save: response.permissions.can_save === true,
+            can_download: response.permissions.can_download === true,
+            can_view_snapshots: response.permissions.can_view_snapshots === true,
+          };
 
         setDocument(response.document);
 
-        setPermissions(response.permissions);
+        setPermissions(permissionsRef.current);
 
         setRevision(
           response.document.revision,
@@ -545,6 +598,13 @@ export function useCollaborativeEditor({
         setLastSavedAt(
           response.document.last_saved_at ?? null,
         );
+
+        // Viewing REST metadata does not grant access to the realtime protocol.
+        if (!permissionsRef.current.can_sync) {
+          setSyncStatus("failed");
+          reportError("You do not have permission to synchronize this document.");
+          return;
+        }
 
         /* ==================================
            Create Core Yjs Manager
@@ -566,7 +626,7 @@ export function useCollaborativeEditor({
             if (!isActive()) return;
 
             try {
-              if (!updates) {
+              if (roomTerminated || !canEditCurrentDocument() || !activeSocket.isConnected() || !updates) {
                 throw new Error(
                   "Update queue is unavailable.",
                 );
@@ -582,6 +642,7 @@ export function useCollaborativeEditor({
 
               setSaveStatus("failed");
 
+              readyRef.current = false;
               setIsReady(false);
 
               reportError(value);
@@ -599,6 +660,7 @@ export function useCollaborativeEditor({
 
             disableEditing();
 
+            readyRef.current = false;
             setIsReady(false);
 
             setSaveStatus("failed");
@@ -634,6 +696,7 @@ export function useCollaborativeEditor({
 
               disableEditing();
 
+              readyRef.current = false;
               setIsReady(false);
             }
           },
@@ -710,6 +773,7 @@ export function useCollaborativeEditor({
 
               disableEditing();
 
+              readyRef.current = false;
               setIsReady(false);
             }
           },
@@ -727,6 +791,8 @@ export function useCollaborativeEditor({
               try {
                 if (
                   !isActive() ||
+                  roomTerminated ||
+                  !permissionsRef.current.can_sync ||
                   !updates ||
                   !manager ||
                   !presence
@@ -745,6 +811,8 @@ export function useCollaborativeEditor({
                 if (
                   !isActive() ||
                   generation !== syncGeneration ||
+                  roomTerminated ||
+                  accessRef.current.socketStatus !== "connected" ||
                   !activeSocket.isConnected() ||
                   !manager.isSynchronized() ||
                   updates.getSaveStatus() === "failed"
@@ -774,6 +842,7 @@ export function useCollaborativeEditor({
 
                 setSyncProgress(100);
 
+                readyRef.current = true;
                 setIsReady(true);
 
                 setError(null);
@@ -791,6 +860,7 @@ export function useCollaborativeEditor({
 
                 disableEditing();
 
+                readyRef.current = false;
                 setIsReady(false);
 
                 setSyncStatus("failed");
@@ -867,6 +937,7 @@ export function useCollaborativeEditor({
               case "session.cancelled":
               case "session.expired":
               case "connection.replaced":
+                roomTerminated = true;
                 previousConnection = false;
 
                 disconnect();
@@ -893,7 +964,7 @@ export function useCollaborativeEditor({
         );
 
         previousConnection =
-          activeSocket.isConnected();
+          accessRef.current.socketStatus === "connected" && activeSocket.isConnected();
 
         if (previousConnection) {
           synchronize();
@@ -905,6 +976,7 @@ export function useCollaborativeEditor({
 
         disableEditing();
 
+        readyRef.current = false;
         setIsReady(false);
 
         setSyncStatus("failed");
@@ -925,10 +997,14 @@ export function useCollaborativeEditor({
 
     return () => {
       disposed = true;
+      activeScopeRef.current = null;
+      saveGenerationRef.current += 1;
 
       syncGeneration += 1;
 
       controller.abort();
+      downloadRef.current?.abort();
+      downloadRef.current = null;
 
       if (connectionTimer !== null) {
         clearInterval(connectionTimer);
@@ -957,25 +1033,55 @@ export function useCollaborativeEditor({
     socket,
     enabled,
     reloadKey,
+    scope,
+    canEditCurrentDocument,
+    cancelDownload,
   ]);
 
   /* ========================================
      Respond to Workspace Connection Status
   ======================================== */
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const services = servicesRef.current;
 
     if (!services) return;
 
     if (
-      socketStatus === "disconnected" ||
-      socketStatus === "reconnecting" ||
-      socketStatus === "error"
+      socketStatus !== "connected"
     ) {
       services.disconnect();
     }
   }, [socketStatus]);
+
+  /* ========================================
+     Apply Validated Editor Changes
+  ======================================== */
+
+  const applyEditorChanges = useCallback(
+    (
+      expectedText: Y.Text,
+      changes: readonly EditorTextChange[],
+    ): boolean => {
+      const services = servicesRef.current;
+
+      if (
+        activeScopeRef.current !== scope ||
+        !enabled ||
+        !canEditCurrentDocument() ||
+        !socket?.isConnected() ||
+        !services ||
+        documentRef.current?.session_id !== sessionId ||
+        services.manager.getText() !== expectedText ||
+        !services.manager.canEdit()
+      ) {
+        throw new Error("Document editing is currently unavailable.");
+      }
+
+      return services.manager.applyEditorChanges(changes);
+    },
+    [scope, enabled, canEditCurrentDocument, socket, sessionId],
+  );
 
   /* ========================================
      Update Local Cursor
@@ -990,6 +1096,9 @@ export function useCollaborativeEditor({
       const services = servicesRef.current;
 
       if (
+        activeScopeRef.current !== scope ||
+        !canEditCurrentDocument() ||
+        !socket?.isConnected() ||
         !services ||
         !services.manager.canEdit()
       ) {
@@ -1002,7 +1111,7 @@ export function useCollaborativeEditor({
         selection,
       );
     },
-    [],
+    [scope, canEditCurrentDocument, socket],
   );
 
   /* ========================================
@@ -1010,22 +1119,25 @@ export function useCollaborativeEditor({
   ======================================== */
 
   const clearCursor = useCallback((): void => {
-    servicesRef.current?.presence.clearLocalCursor();
-  }, []);
+    if (activeScopeRef.current === scope) servicesRef.current?.presence.clearLocalCursor();
+  }, [scope]);
 
   /* ========================================
      Request Resynchronization
   ======================================== */
 
   const resynchronize = useCallback((): void => {
-    servicesRef.current?.synchronize();
-  }, []);
+    if (activeScopeRef.current === scope && permissionsRef.current.can_view && permissionsRef.current.can_sync) {
+      servicesRef.current?.synchronize();
+    }
+  }, [scope]);
 
   /* ========================================
      Reload Document
   ======================================== */
 
   const reloadDocument = useCallback((): void => {
+    if (activeScopeRef.current !== scope || !enabled) return;
     const services = servicesRef.current;
 
     if (
@@ -1042,101 +1154,209 @@ export function useCollaborativeEditor({
     setReloadKey(
       (previous) => previous + 1,
     );
-  }, []);
+  }, [scope, enabled]);
 
   /* ========================================
      Manual Document Save
   ======================================== */
 
   const saveDocument = useCallback(
-    async (
-      createSnapshot = false,
-    ): Promise<boolean> => {
+    async (createSnapshot = false): Promise<boolean> => {
       const services = servicesRef.current;
-
       const lifecycle = lifecycleRef.current;
 
+      if (activeScopeRef.current !== scope || manualSaveRef.current) return false;
+
       if (
+        !enabled ||
         !services ||
-        !services.sync.isSynchronized() ||
-        !permissionsRef.current.can_save ||
-        manualSaveRef.current
+        documentRef.current?.session_id !== sessionId
       ) {
+        setError("Document is currently unavailable.");
+        return false;
+      }
+
+      if (!accessRef.current.canEdit || !permissionsRef.current.can_view ||
+          !permissionsRef.current.can_edit || !permissionsRef.current.can_sync ||
+          !permissionsRef.current.can_save ||
+          (createSnapshot && !permissionsRef.current.can_view_snapshots)) {
+        setError("You do not have permission to save this document.");
+        return false;
+      }
+
+      if (accessRef.current.socketStatus !== "connected" || !socket?.isConnected()) {
+        setError("Reconnect to the session before saving.");
+        return false;
+      }
+
+      if (!readyRef.current || !services.sync.isSynchronized()) {
+        setError("Please wait for document synchronization.");
+        return false;
+      }
+
+      if (!canEditCurrentDocument() || !services.manager.canEdit() ||
+          services.updates.getSaveStatus() === "failed") {
+        setError("Document saving is currently unavailable.");
         return false;
       }
 
       if (services.updates.hasPendingUpdates()) {
         services.updates.flush();
-
-        setError(
-          "Please wait for pending updates to finish saving.",
-        );
-
+        setError("Please wait for pending updates to finish saving.");
         return false;
       }
 
+      const expectedRevision = services.updates.getRevision();
+      const expectedDocument = documentRef.current;
+      const generation = saveGenerationRef.current;
+      const isCurrentSave = () =>
+        activeScopeRef.current === scope &&
+        lifecycleRef.current === lifecycle &&
+        servicesRef.current === services &&
+        generation === saveGenerationRef.current &&
+        documentRef.current === expectedDocument &&
+        canEditCurrentDocument() &&
+        permissionsRef.current.can_save &&
+        (!createSnapshot || permissionsRef.current.can_view_snapshots) &&
+        socket?.isConnected() === true &&
+        services.manager.canEdit() &&
+        readyRef.current && services.sync.isSynchronized();
+
       manualSaveRef.current = true;
-
       setIsSaving(true);
-
       setError(null);
 
       try {
-        const response = await saveCodeDocument(
-          sessionId,
+        const response = await saveCodeDocument(sessionId, {
+          expected_revision: expectedRevision,
+          create_snapshot: createSnapshot,
+        });
 
-          {
-            expected_revision:
-              services.updates.getRevision(),
-
-            create_snapshot: createSnapshot,
-          },
-        );
-
-        if (
-          lifecycle !== lifecycleRef.current ||
-          servicesRef.current !== services
-        ) {
+        if (!isCurrentSave()) {
           return false;
         }
 
-        setLastSavedAt(
-          response.saved_at ?? null,
-        );
-
         if (
-          !services.updates.hasPendingUpdates()
+          response.document_id !== documentRef.current?.id ||
+          response.session_id !== sessionId
         ) {
-          setSaveStatus(
-            response.save_status,
-          );
+          throw new Error("Save response document mismatch.");
         }
 
-        return response.save_status === "saved";
+        if (response.save_status !== "saved") {
+          setError("The document could not be saved.");
+          return false;
+        }
+
+        setLastSavedAt(response.saved_at ?? null);
+
+        if (
+          !services.updates.hasPendingUpdates() &&
+          services.updates.getRevision() === expectedRevision
+        ) {
+          setSaveStatus(response.save_status);
+        }
+
+        return true;
       } catch (value) {
-        if (
-          lifecycle === lifecycleRef.current &&
-          servicesRef.current === services
-        ) {
-          setError(
-            getErrorMessage(value),
-          );
+        if (isCurrentSave()) {
+          setError(getErrorMessage(value));
         }
-
         return false;
       } finally {
         if (
+          activeScopeRef.current === scope &&
           lifecycle === lifecycleRef.current &&
           servicesRef.current === services
         ) {
           manualSaveRef.current = false;
-
           setIsSaving(false);
         }
       }
     },
-    [sessionId],
+    [scope, enabled, canEditCurrentDocument, sessionId, socket],
   );
+
+  /* ========================================
+     Download Persisted Source Code
+  ======================================== */
+
+  const downloadDocument = useCallback(async (): Promise<boolean> => {
+    const services = servicesRef.current;
+    const currentDocument = documentRef.current;
+    const lifecycle = lifecycleRef.current;
+
+    if (activeScopeRef.current !== scope || downloadRef.current) return false;
+
+    if (!enabled || !services || !currentDocument ||
+        currentDocument.session_id !== sessionId ||
+        !permissionsRef.current.can_view ||
+        !permissionsRef.current.can_download || !permissionsRef.current.can_sync) {
+      setError("Document download is currently unavailable.");
+      return false;
+    }
+
+    if (accessRef.current.socketStatus !== "connected" || !socket?.isConnected() ||
+        !services.sync.isSynchronized() || !services.manager.isSynchronized() || !readyRef.current ||
+        services.updates.hasPendingUpdates() ||
+        services.updates.getSaveStatus() === "failed" ||
+        manualSaveRef.current) {
+      setError("Wait for document synchronization before downloading.");
+      return false;
+    }
+
+    const controller = new AbortController();
+    const expectedRevision = services.updates.getRevision();
+    downloadRef.current = controller;
+    setIsDownloading(true);
+    setError(null);
+
+    const isCurrent = () =>
+      activeScopeRef.current === scope &&
+      lifecycleRef.current === lifecycle &&
+      servicesRef.current === services &&
+      downloadRef.current === controller &&
+      !controller.signal.aborted;
+
+    try {
+      const response = await downloadCodeDocument(sessionId, {
+        signal: controller.signal,
+      });
+
+      if (!isCurrent()) return false;
+
+      if (response.document_id !== currentDocument.id ||
+          response.programming_language !== currentDocument.programming_language) {
+        throw new Error("Download response document mismatch.");
+      }
+
+      if (documentRef.current !== currentDocument ||
+          !permissionsRef.current.can_view || !permissionsRef.current.can_download ||
+          !permissionsRef.current.can_sync || accessRef.current.socketStatus !== "connected" ||
+          !socket.isConnected() || !readyRef.current || !services.sync.isSynchronized() ||
+          services.updates.hasPendingUpdates() ||
+          services.updates.getSaveStatus() === "failed" ||
+          services.updates.getRevision() !== expectedRevision ||
+          response.revision !== expectedRevision) {
+        throw new Error("Document changed during download. Please try again.");
+      }
+
+      downloadEditorSource({
+        fileName: response.file_name,
+        language: response.programming_language,
+        content: response.content,
+      });
+      return true;
+    } catch (value) {
+      if (isCurrent()) setError(getErrorMessage(value));
+      return false;
+    } finally {
+      if (isCurrent()) {
+        downloadRef.current = null;
+        setIsDownloading(false);
+      }
+    }
+  }, [scope, enabled, sessionId, socket]);
 
   /* ========================================
      Clear Error
@@ -1202,6 +1422,7 @@ export function useCollaborativeEditor({
     lastSavedAt,
 
     isSaving,
+    isDownloading,
 
     /* Presence */
 
@@ -1235,6 +1456,8 @@ export function useCollaborativeEditor({
 
     /* Actions */
 
+    applyEditorChanges,
+
     updateCursor,
 
     clearCursor,
@@ -1244,6 +1467,7 @@ export function useCollaborativeEditor({
     reloadDocument,
 
     saveDocument,
+    downloadDocument,
 
     clearError,
   };

@@ -5,6 +5,11 @@
  */
 
 import {
+  lazy,
+  Suspense,
+} from "react";
+
+import {
   BrowserRouter,
   Routes,
   Route,
@@ -55,7 +60,9 @@ import ProfilePage from "../pages/shared/ProfilePage";
 
 import SettingsPage from "../pages/shared/SettingsPage";
 
-import SessionWorkspacePage from "../pages/shared/SessionWorkspacePage";
+const SessionWorkspacePage = lazy(
+  () => import("../pages/shared/SessionWorkspacePage"),
+);
 
 /* ==========================================
    Error Pages
@@ -294,7 +301,20 @@ export function AppRoutes() {
 
           <Route
             path={APP_ROUTES.SESSION_WORKSPACE}
-            element={<SessionWorkspacePage />}
+            element={
+              <Suspense
+                fallback={
+                  <div
+                    role="status"
+                    className="flex min-h-screen items-center justify-center bg-background text-foreground"
+                  >
+                    Loading session workspace...
+                  </div>
+                }
+              >
+                <SessionWorkspacePage />
+              </Suspense>
+            }
           />
         </Route>
       </Route>

@@ -1,10 +1,10 @@
 
+import { lazy, Suspense } from "react";
+
 import {
   AlertCircle,
   CheckCircle2,
-  Code2,
   Loader2,
-  Video,
   RefreshCw,
   WifiOff,
   ArrowLeft,
@@ -37,6 +37,11 @@ import ParticipantPanel from "../../components/workspace/ParticipantPanel";
 import WaitingRoom from "../../components/workspace/WaitingRoom";
 import WorkspaceToolbar from "../../components/workspace/WorkspaceToolbar";
 import ChatPanel from "../../components/chat/ChatPanel";
+import VideoCallPanel from "../../components/workspace/VideoCallPanel";
+
+const EditorPanel = lazy(
+  () => import("../../components/editor/EditorPanel"),
+);
 
 export function SessionWorkspacePageSkeleton() {
   return (
@@ -165,7 +170,7 @@ function SessionWorkspaceContent({
         onBack={handleLeave}
       />
 
-      <main className="mx-auto w-full max-w-[1800px] flex-1 space-y-4 p-4 lg:p-6">
+      <main className="mx-auto w-full max-w-[1800px] min-w-0 flex-1 space-y-4 p-3 sm:p-4 lg:p-6">
         {(connectionError ||
           actionError ||
           isError) && (
@@ -227,40 +232,21 @@ function SessionWorkspaceContent({
               !isConnected ? (
                 <WaitingRoom workspace={workspace} />
               ) : (
-                <section className="overflow-hidden rounded-3xl border border-border bg-surface">
-                  <div className="flex items-center justify-between border-b border-border px-5 py-4">
-                    <div className="flex items-center gap-2">
-                      <Code2 className="h-5 w-5 text-primary" />
-
-                      <h2 className="font-semibold">
-                        Collaborative editor
-                      </h2>
-                    </div>
-
-                    <span className="rounded-lg bg-surface-secondary px-3 py-1 text-xs font-medium">
-                      {session.programming_language ===
-                      "python"
-                        ? "main.py"
-                        : "main.js"}
-                    </span>
-                  </div>
-
-                  <div className="flex min-h-[480px] items-center justify-center p-8 text-center">
-                    <div className="max-w-sm space-y-3">
-                      <Code2 className="mx-auto h-12 w-12 text-muted-foreground" />
-
-                      <h3 className="font-semibold">
-                        Collaborative coding
-                      </h3>
-
-                      <p className="text-sm text-muted-foreground">
-                        The live code editor will be
-                        integrated in the collaborative
-                        editing phase.
-                      </p>
-                    </div>
-                  </div>
-                </section>
+                <Suspense
+                  fallback={
+                    <section
+                      aria-label="Loading code editor"
+                      className="flex min-h-[450px] items-center justify-center rounded-3xl border border-border bg-surface"
+                    >
+                      <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                        <Loader2 className="h-5 w-5 animate-spin" />
+                        Loading editor...
+                      </div>
+                    </section>
+                  }
+                >
+                  <EditorPanel workspace={workspace} />
+                </Suspense>
               )}
 
               {isJoined &&
@@ -297,23 +283,7 @@ function SessionWorkspaceContent({
             </div>
 
             <aside className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-1">
-              <section className="rounded-2xl border border-border bg-surface p-4">
-                <div className="mb-4 flex items-center gap-2">
-                  <Video className="h-5 w-5 text-primary" />
-
-                  <h2 className="font-semibold">
-                    Video call
-                  </h2>
-                </div>
-
-                <div className="flex aspect-video flex-col items-center justify-center gap-3 rounded-xl bg-surface-secondary p-4 text-center">
-                  <Video className="h-8 w-8 text-muted-foreground" />
-
-                  <p className="text-xs text-muted-foreground">
-                    Video calling integration pending
-                  </p>
-                </div>
-              </section>
+              <VideoCallPanel workspace={workspace} />
 
               <ParticipantPanel workspace={workspace} />
 

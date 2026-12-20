@@ -267,6 +267,11 @@ export function RegisterPage() {
       (state) => state.register,
     );
 
+  const loginAccount =
+    useAuthStore(
+      (state) => state.login,
+    );
+
   const clearAuthError =
     useAuthStore(
       (state) => state.clearError,
@@ -286,6 +291,11 @@ export function RegisterPage() {
 
   const [submitError, setSubmitError] =
     useState<string | null>(null);
+
+  const [
+    automaticLoginFailed,
+    setAutomaticLoginFailed,
+  ] = useState(false);
 
   const [
     registrationResult,
@@ -386,7 +396,19 @@ export function RegisterPage() {
           role: values.role,
         });
 
-      setRegistrationResult(response);
+      if (response.email_confirmation_required) {
+        setRegistrationResult(response);
+      } else {
+        try {
+          await loginAccount({
+            email: values.email,
+            password: values.password,
+          });
+        } catch {
+          setAutomaticLoginFailed(true);
+          setRegistrationResult(response);
+        }
+      }
 
       /*
        * Remove credentials from the form
@@ -405,6 +427,23 @@ export function RegisterPage() {
         normalizeApiError(error);
 
       if (normalizedError.isCancelled) {
+        return;
+      }
+
+      if (normalizedError.status === 409) {
+        setSubmitError(
+          "An account with this email already exists in your development project. Use a different email or remove the old test account in Supabase.",
+        );
+        return;
+      }
+
+      if (
+        normalizedError.status === 422 &&
+        normalizedError.fieldErrors.length === 0
+      ) {
+        setSubmitError(
+          "Supabase rejected these account details. If this email was used before, use a fresh email or remove its old test account; otherwise try a stronger password.",
+        );
         return;
       }
 
@@ -513,6 +552,7 @@ export function RegisterPage() {
         confirmationRequired={
           registrationResult.email_confirmation_required
         }
+        automaticLoginFailed={automaticLoginFailed}
       />
     );
   }

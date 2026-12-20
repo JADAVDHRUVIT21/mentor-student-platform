@@ -43,6 +43,7 @@ from app.chat.schemas import (
 
 from app.webrtc.schemas import (
     WebRTCOfferRequest, WebRTCAnswerRequest, WebRTCICECandidateRequest,
+    WebRTCConfigurationRequest, WebRTCConfigurationResponse,
     WebRTCReadyRequest, WebRTCHangupRequest, WebRTCConnectionStateRequest,
     WebRTCMicrophoneUpdateRequest, WebRTCCameraUpdateRequest,
     WebRTCScreenShareStartRequest, WebRTCScreenShareStopRequest,
@@ -727,6 +728,9 @@ INCOMING_PAYLOAD_SCHEMAS: dict[
 
     # WebRTC
 
+    WebSocketEventType.WEBRTC_CONFIGURATION_REQUEST:
+        WebRTCConfigurationRequest,
+
     WebSocketEventType.WEBRTC_OFFER:
         WebRTCOfferRequest,
 
@@ -793,6 +797,7 @@ OUTGOING_CHAT_PAYLOAD_SCHEMAS: dict[WebSocketEventType, type[BaseModel]] = {
 
 
 OUTGOING_WEBRTC_PAYLOAD_SCHEMAS: dict[WebSocketEventType, type[BaseModel]] = {
+    WebSocketEventType.WEBRTC_CONFIGURATION: WebRTCConfigurationResponse,
     WebSocketEventType.WEBRTC_OFFER: WebRTCOfferRequest,
     WebSocketEventType.WEBRTC_ANSWER: WebRTCAnswerRequest,
     WebSocketEventType.WEBRTC_ICE_CANDIDATE: WebRTCICECandidateRequest,

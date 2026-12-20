@@ -1,0 +1,3262 @@
+﻿
+========== src/components/editor/CollaborativeEditor.tsx ==========
+
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import type * as Y from "yjs";
+import { RemoteCursorDecorations } from "../../services/collaboration/remoteCursorDecorations";
+import { MonacoBinding } from "../../services/collaboration/monacoBinding";
+import type { EditorTextChange } from "../../utils/editorChanges";
+
+import Editor from "@monaco-editor/react";
+
+import type {
+  OnMount,
+  BeforeMount,
+} from "@monaco-editor/react";
+
+import {
+  Code2,
+  Loader2,
+  AlertCircle,
+} from "lucide-react";
+
+import {
+  configureMonaco,
+  registerMonacoThemes,
+  DEFAULT_MONACO_OPTIONS,
+  MONACO_THEMES,
+  monaco,
+} from "../../config/monaco";
+
+import type {
+  CodeCursorUpdateResponse,
+  EditorLanguage,
+  CursorPosition,
+  CursorSelection,
+} from "../../types/collaboration";
+
+/* ==========================================
+   Initialize Local Monaco Configuration
+========================================== */
+
+configureMonaco();
+
+/* ==========================================
+   Component Types
+========================================== */
+
+export interface CollaborativeEditorProps {
+  documentId: string;
+
+  userId?: string;
+  remoteCursors?: readonly CodeCursorUpdateResponse[];
+  revision?: number;
+  remoteCursorsEnabled?: boolean;
+  hasPendingUpdates?: boolean;
+
+  yText?: Y.Text | null;
+
+  applyEditorChanges?: (
+    expectedText: Y.Text,
+    changes: readonly EditorTextChange[],
+  ) => boolean;
+
+  onBindingError?: (error: Error) => void;
+
+  language: EditorLanguage;
+
+  fileName: string;
+
+  theme?: "light" | "dark";
+
+  readOnly?: boolean;
+
+  isLoading?: boolean;
+
+  fontSize?: number;
+
+  wordWrap?: boolean;
+
+  showMinimap?: boolean;
+
+  className?: string;
+
+  onEditorMount?: (
+    editor: monaco.editor.IStandaloneCodeEditor,
+  ) => void;
+
+  onEditorUnmount?: () => void;
+
+  onCursorChange?: (
+    position: CursorPosition,
+    selection: CursorSelection | null,
+  ) => void;
+
+  onCursorClear?: () => void;
+}
+
+/* ==========================================
+   Editor Loading State
+========================================== */
+
+function EditorLoading() {
+  return (
+    <div
+      role="status"
+      className="
+        flex h-full min-h-[280px]
+        flex-col items-center justify-center
+        gap-4 bg-white dark:bg-zinc-900
+      "
+    >
+      <div
+        className="
+          flex h-14 w-14 items-center
+          justify-center rounded-2xl
+          bg-indigo-500/10
+        "
+      >
+        <Loader2
+          className="
+            h-6 w-6 animate-spin
+            text-indigo-500
+          "
+        />
+      </div>
+
+      <div className="space-y-1 text-center">
+        <p
+          className="
+            text-sm font-semibold
+            text-zinc-800 dark:text-zinc-100
+          "
+        >
+          Preparing code editor
+        </p>
+
+        <p
+          className="
+            text-xs text-zinc-500
+            dark:text-zinc-400
+          "
+        >
+          Loading Monaco editor environment...
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* ==========================================
+   Editor Error State
+========================================== */
+
+function EditorError({
+  message,
+}: {
+  message: string;
+}) {
+  return (
+    <div
+      role="alert"
+      className="
+        flex h-full min-h-[280px]
+        flex-col items-center justify-center
+        gap-3 bg-white p-6
+        dark:bg-zinc-900
+      "
+    >
+      <AlertCircle
+        className="h-8 w-8 text-red-500"
+      />
+
+      <p
+        className="
+          text-sm font-semibold
+          text-zinc-800 dark:text-zinc-100
+        "
+      >
+        Unable to initialize editor
+      </p>
+
+      <p
+        className="
+          max-w-sm text-center text-xs
+          text-zinc-500 dark:text-zinc-400
+        "
+      >
+        {message}
+      </p>
+    </div>
+  );
+}
+
+/* ==========================================
+   Collaborative Editor Component
+========================================== */
+
+const EMPTY_REMOTE_CURSORS: readonly CodeCursorUpdateResponse[] = [];
+
+export default function CollaborativeEditor({
+  documentId,
+  userId = "",
+  remoteCursors = EMPTY_REMOTE_CURSORS,
+  revision = 0,
+  remoteCursorsEnabled = false,
+  hasPendingUpdates = false,
+  yText = null,
+  applyEditorChanges,
+  onBindingError,
+
+  language,
+
+  fileName,
+
+  theme = "light",
+
+  readOnly = true,
+
+  isLoading = false,
+
+  fontSize = 14,
+
+  wordWrap = false,
+
+  showMinimap = false,
+
+  className = "",
+
+  onEditorMount,
+
+  onEditorUnmount,
+
+  onCursorChange,
+
+  onCursorClear,
+}: CollaborativeEditorProps) {
+  /* ========================================
+     Editor References
+  ======================================== */
+
+  const editorRef =
+    useRef<monaco.editor.IStandaloneCodeEditor | null>(
+      null,
+    );
+
+  const disposablesRef =
+    useRef<monaco.IDisposable[]>([]);
+
+  const [mountedEditor, setMountedEditor] =
+    useState<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const bindingRef = useRef<MonacoBinding | null>(null);
+  const remoteDecorationsRef = useRef<RemoteCursorDecorations | null>(null);
+  const [remoteCursorError, setRemoteCursorError] = useState<string | null>(null);
+  const [bindingError, setBindingError] = useState<string | null>(null);
+  const accessRef = useRef({ yText, applyEditorChanges, readOnly, isLoading, onBindingError });
+  useLayoutEffect(() => {
+    accessRef.current = { yText, applyEditorChanges, readOnly, isLoading, onBindingError };
+  }, [yText, applyEditorChanges, readOnly, isLoading, onBindingError]);
+
+  const [error, setError] =
+    useState<string | null>(null);
+
+  /* ========================================
+     Latest Callback References
+  ======================================== */
+
+  const callbacksRef = useRef({
+    onEditorMount,
+    onEditorUnmount,
+    onCursorChange,
+    onCursorClear,
+  });
+
+  useLayoutEffect(() => {
+    callbacksRef.current = {
+      onEditorMount,
+      onEditorUnmount,
+      onCursorChange,
+      onCursorClear,
+    };
+  }, [
+    onEditorMount,
+    onEditorUnmount,
+    onCursorChange,
+    onCursorClear,
+  ]);
+
+  /* ========================================
+     Dispose Editor Subscriptions
+  ======================================== */
+
+  const disposeSubscriptions =
+    useCallback(() => {
+      for (
+        const disposable of
+        disposablesRef.current
+      ) {
+        disposable.dispose();
+      }
+
+      disposablesRef.current = [];
+    }, []);
+
+  /* ========================================
+     Publish Cursor Position
+  ======================================== */
+
+  const publishCursor = useCallback(
+    (
+      editor:
+        monaco.editor.IStandaloneCodeEditor,
+    ) => {
+      const position = editor.getPosition();
+
+      if (!position) {
+        return;
+      }
+
+      const cursor: CursorPosition = {
+        line_number: position.lineNumber,
+        column: position.column,
+      };
+
+      const editorSelection =
+        editor.getSelection();
+
+      let selection: CursorSelection | null =
+        null;
+
+      if (
+        editorSelection &&
+        !editorSelection.isEmpty()
+      ) {
+        selection = {
+          anchor: {
+            line_number:
+              editorSelection.selectionStartLineNumber,
+
+            column:
+              editorSelection.selectionStartColumn,
+          },
+
+          head: {
+            line_number:
+              editorSelection.positionLineNumber,
+
+            column:
+              editorSelection.positionColumn,
+          },
+        };
+      }
+
+      callbacksRef.current.onCursorChange?.(
+        cursor,
+        selection,
+      );
+    },
+    [],
+  );
+
+  /* ========================================
+     Before Monaco Mount
+  ======================================== */
+
+  const handleBeforeMount: BeforeMount =
+    useCallback(() => {
+      registerMonacoThemes();
+    }, []);
+
+  /* ========================================
+     Monaco Editor Mount
+  ======================================== */
+
+  const handleMount: OnMount =
+    useCallback(
+      (editor) => {
+        remoteDecorationsRef.current?.destroy();
+        remoteDecorationsRef.current = null;
+        bindingRef.current?.destroy();
+        bindingRef.current = null;
+        disposeSubscriptions();
+
+        editorRef.current = editor;
+        setMountedEditor(editor);
+
+        setError(null);
+
+        try {
+          const cursorSubscription =
+            editor.onDidChangeCursorSelection(
+              () => {
+                if (editor.hasTextFocus()) {
+                  publishCursor(editor);
+                }
+              },
+            );
+
+          const focusSubscription =
+            editor.onDidFocusEditorText(() => {
+              publishCursor(editor);
+            });
+
+          const blurSubscription =
+            editor.onDidBlurEditorText(() => {
+              callbacksRef.current
+                .onCursorClear?.();
+            });
+
+          const disposeSubscription =
+            editor.onDidDispose(() => {
+              if (
+                editorRef.current === editor
+              ) {
+                remoteDecorationsRef.current?.destroy();
+                remoteDecorationsRef.current = null;
+                bindingRef.current?.destroy();
+                bindingRef.current = null;
+                editorRef.current = null;
+                setMountedEditor(null);
+
+                disposeSubscriptions();
+
+                callbacksRef.current
+                  .onCursorClear?.();
+
+                callbacksRef.current
+                  .onEditorUnmount?.();
+              }
+            });
+
+          disposablesRef.current.push(
+            cursorSubscription,
+            focusSubscription,
+            blurSubscription,
+            disposeSubscription,
+          );
+
+          callbacksRef.current
+            .onEditorMount?.(editor);
+        } catch (mountError) {
+          disposeSubscriptions();
+
+          editorRef.current = null;
+          setMountedEditor(null);
+
+          callbacksRef.current
+            .onEditorUnmount?.();
+
+          setError(
+            mountError instanceof Error
+              ? mountError.message
+              : "Editor initialization failed.",
+          );
+        }
+      },
+      [
+        disposeSubscriptions,
+        publishCursor,
+      ],
+    );
+
+  /* ========================================
+     Shared Document Binding
+  ======================================== */
+
+  const hasApplyAction = Boolean(applyEditorChanges);
+
+  useLayoutEffect(() => {
+    setBindingError(null);
+    if (!mountedEditor || editorRef.current !== mountedEditor) return;
+    mountedEditor.updateOptions({ readOnly: true, domReadOnly: true });
+    if (!yText || !hasApplyAction) {
+      mountedEditor.getModel()?.setValue("");
+      return;
+    }
+
+    const canEdit = () => {
+      const current = accessRef.current;
+      return editorRef.current === mountedEditor &&
+        current.yText === yText && !current.readOnly &&
+        !current.isLoading && Boolean(current.applyEditorChanges);
+    };
+    const reportError = (value: Error) => {
+      setBindingError(value.message);
+      accessRef.current.onBindingError?.(value);
+    };
+    let binding: MonacoBinding;
+    try {
+      binding = new MonacoBinding({
+        editor: mountedEditor,
+        yText,
+        canEdit,
+        applyEditorChanges: (changes) => {
+          const action = accessRef.current.applyEditorChanges;
+          if (!canEdit() || !action) throw new Error("Document is read-only.");
+          const applied = action(yText, changes);
+          setBindingError(null);
+          return applied;
+        },
+        onError: reportError,
+      });
+      bindingRef.current = binding;
+    } catch (value) {
+      reportError(value instanceof Error ? value : new Error(String(value)));
+      return;
+    }
+    return () => {
+      binding.destroy();
+      if (bindingRef.current === binding) bindingRef.current = null;
+    };
+  }, [mountedEditor, yText, hasApplyAction]);
+
+  /* ========================================
+     Remote Cursor Decoration Lifecycle
+  ======================================== */
+
+  useLayoutEffect(() => {
+    setRemoteCursorError(null);
+    if (!mountedEditor || editorRef.current !== mountedEditor ||
+        !documentId || !userId || !yText || !hasApplyAction ||
+        !bindingRef.current) return;
+
+    let service: RemoteCursorDecorations;
+    try {
+      service = new RemoteCursorDecorations({
+        editor: mountedEditor, documentId, userId,
+      });
+      remoteDecorationsRef.current = service;
+    } catch (value) {
+      setRemoteCursorError(value instanceof Error ? value.message : String(value));
+      return;
+    }
+
+    return () => {
+      service.destroy();
+      if (remoteDecorationsRef.current === service) {
+        remoteDecorationsRef.current = null;
+      }
+    };
+  }, [mountedEditor, documentId, fileName, userId, yText, hasApplyAction]);
+
+  /* Render only synchronized, revision-matched remote cursors. */
+  useLayoutEffect(() => {
+    const service = remoteDecorationsRef.current;
+    if (!service) return;
+    try {
+      service.update(remoteCursors, {
+        revision,
+        enabled: remoteCursorsEnabled && !isLoading && !bindingError &&
+          Boolean(yText && bindingRef.current && mountedEditor &&
+            mountedEditor.getModel()?.getValue() === yText.toString()),
+        hasPendingUpdates,
+      });
+      setRemoteCursorError(null);
+    } catch (value) {
+      service.clear();
+      setRemoteCursorError(value instanceof Error ? value.message : String(value));
+    }
+  }, [mountedEditor, documentId, fileName, userId, yText, hasApplyAction,
+    remoteCursors, revision, remoteCursorsEnabled, isLoading, bindingError, hasPendingUpdates]);
+
+  /* ========================================
+     Editor Configuration
+  ======================================== */
+
+  const editorTheme =
+    theme === "dark"
+      ? MONACO_THEMES.DARK
+      : MONACO_THEMES.LIGHT;
+
+  const editorOptions:
+    monaco.editor.IStandaloneEditorConstructionOptions =
+    useMemo(() => ({
+      ...DEFAULT_MONACO_OPTIONS,
+
+      // The binding alone grants editing access.
+      readOnly: true,
+
+      domReadOnly: true,
+
+      fontSize: Math.min(
+        24,
+        Math.max(10, fontSize),
+      ),
+
+      wordWrap: wordWrap ? "on" : "off",
+
+      minimap: {
+        enabled: showMinimap,
+      },
+
+      ariaLabel:
+        `Collaborative ${language} editor: ${fileName}`,
+    }), [fontSize, wordWrap, showMinimap, language, fileName]);
+
+  const initialOptions = useMemo(() => ({ ...DEFAULT_MONACO_OPTIONS, readOnly: true, domReadOnly: true }), []);
+  useLayoutEffect(() => {
+    if (mountedEditor && editorRef.current === mountedEditor) {
+      mountedEditor.updateOptions(editorOptions);
+    }
+    bindingRef.current?.setReadOnly(readOnly || isLoading);
+  }, [mountedEditor, yText, hasApplyAction, readOnly, isLoading, editorOptions]);
+
+  /* ========================================
+     Model Identity
+  ======================================== */
+
+  const modelPath =
+    `inmemory://collaboration/` +
+    `${encodeURIComponent(documentId)}/` +
+    `${encodeURIComponent(fileName)}`;
+
+  /* ========================================
+     Error State
+  ======================================== */
+
+  if (error) {
+    return <EditorError message={error} />;
+  }
+
+  /* ========================================
+     Render Editor
+  ======================================== */
+
+  return (
+    <div
+      className={`
+        relative flex h-full min-h-[280px]
+        min-w-0 flex-col overflow-hidden
+        bg-white dark:bg-zinc-900
+        ${className}
+      `}
+      aria-busy={isLoading}
+      data-read-only={readOnly || isLoading || !yText || !hasApplyAction}
+    >
+      {bindingError && (
+        <div role="alert" className="flex items-center gap-2 border-b border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{bindingError}</span>
+        </div>
+      )}
+      {remoteCursorError && (
+        <div role="status" className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          Remote cursors unavailable: {remoteCursorError}
+        </div>
+      )}
+      <div className="relative min-h-0 flex-1">
+        <Editor
+          key={modelPath}
+          height="100%"
+          width="100%"
+          path={modelPath}
+          defaultLanguage={language}
+          language={language}
+          defaultValue=""
+          theme={editorTheme}
+          options={initialOptions}
+          beforeMount={handleBeforeMount}
+          onMount={handleMount}
+          loading={<EditorLoading />}
+          keepCurrentModel={false}
+          saveViewState={false}
+        />
+
+        {isLoading && (
+          <div
+            role="status"
+            className="
+              absolute inset-0 z-10
+              flex flex-col items-center
+              justify-center gap-3
+              bg-white/80 backdrop-blur-sm
+              dark:bg-zinc-900/80
+            "
+          >
+            <div
+              className="
+                flex h-12 w-12 items-center
+                justify-center rounded-2xl
+                bg-indigo-500/10
+              "
+            >
+              <Code2
+                className="
+                  h-6 w-6 animate-pulse
+                  text-indigo-500
+                "
+              />
+            </div>
+
+            <p
+              className="
+                text-sm font-medium
+                text-zinc-700
+                dark:text-zinc-200
+              "
+            >
+              Synchronizing code document...
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+========== src/components/editor/EditorPanel.tsx ==========
+
+
+========== src/hooks/useCollaborativeEditor.ts ==========
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
+import type * as Y from "yjs";
+
+import { downloadEditorSource } from "../utils/editorDownload";
+
+import type { EditorTextChange } from "../utils/editorChanges";
+
+import {
+  getCodeDocument,
+  downloadCodeDocument,
+  saveCodeDocument,
+} from "../api/collaboration";
+
+import {
+  CollaborationManager,
+} from "../services/collaboration/collaborationManager";
+
+import {
+  CollaborationSync,
+} from "../services/collaboration/collaborationSync";
+
+import {
+  CollaborationUpdates,
+} from "../services/collaboration/collaborationUpdates";
+
+import {
+  CollaborationPresence,
+} from "../services/collaboration/collaborationPresence";
+
+import type {
+  SessionSocket,
+  SessionSocketStatus,
+} from "../services/realtime/sessionSocket";
+
+import {
+  getEditorStatistics,
+} from "../types/collaboration";
+
+import type {
+  CodeDocumentResponse,
+  CodeDocumentPermissions,
+  CodeCursorUpdateResponse,
+  CollaborationParticipant,
+  CursorPosition,
+  CursorSelection,
+  DocumentSyncStatus,
+  DocumentSaveStatus,
+  EditorStatistics,
+} from "../types/collaboration";
+
+/* ==========================================
+   Hook Options
+========================================== */
+
+export interface UseCollaborativeEditorOptions {
+  sessionId: string;
+
+  userId: string;
+
+  socket: SessionSocket | null;
+
+  socketStatus: SessionSocketStatus;
+
+  enabled?: boolean;
+
+  canEdit?: boolean;
+}
+
+/* ==========================================
+   Internal Services
+========================================== */
+
+interface CollaborationServices {
+  manager: CollaborationManager;
+
+  sync: CollaborationSync;
+
+  updates: CollaborationUpdates;
+
+  presence: CollaborationPresence;
+
+  synchronize: () => void;
+
+  disconnect: () => void;
+
+  refreshPermissions: () => void;
+}
+
+/* ==========================================
+   Default Permissions
+========================================== */
+
+const DEFAULT_PERMISSIONS: CodeDocumentPermissions = {
+  can_view: false,
+  can_edit: false,
+  can_sync: false,
+  can_save: false,
+  can_download: false,
+  can_view_snapshots: false,
+};
+
+/* ==========================================
+   Error Normalization
+========================================== */
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : String(error);
+}
+
+/* ==========================================
+   Collaborative Editor Hook
+========================================== */
+
+export function useCollaborativeEditor({
+  sessionId,
+  userId,
+  socket,
+  socketStatus,
+  enabled = true,
+  canEdit = true,
+}: UseCollaborativeEditorOptions) {
+  /* ========================================
+     Service References
+  ======================================== */
+
+  const servicesRef =
+    useRef<CollaborationServices | null>(null);
+
+  const permissionsRef =
+    useRef<CodeDocumentPermissions>({
+      ...DEFAULT_PERMISSIONS,
+    });
+
+  const documentRef =
+    useRef<CodeDocumentResponse | null>(null);
+
+  const canEditRef = useRef(canEdit);
+
+  const lifecycleRef = useRef(0);
+
+  const manualSaveRef = useRef(false);
+  const downloadRef = useRef<AbortController | null>(null);
+
+  /* ========================================
+     Document State
+  ======================================== */
+
+  const [document, setDocument] =
+    useState<CodeDocumentResponse | null>(null);
+
+  const [permissions, setPermissions] =
+    useState<CodeDocumentPermissions>({
+      ...DEFAULT_PERMISSIONS,
+    });
+
+  const [yDocument, setYDocument] =
+    useState<Y.Doc | null>(null);
+
+  const [yText, setYText] =
+    useState<Y.Text | null>(null);
+
+  const [content, setContent] =
+    useState("");
+
+  const [statistics, setStatistics] =
+    useState<EditorStatistics>(
+      getEditorStatistics(""),
+    );
+
+  /* ========================================
+     Synchronization State
+  ======================================== */
+
+  const [syncStatus, setSyncStatus] =
+    useState<DocumentSyncStatus>("idle");
+
+  const [syncProgress, setSyncProgress] =
+    useState(0);
+
+  const [saveStatus, setSaveStatus] =
+    useState<DocumentSaveStatus>("saved");
+
+  const [revision, setRevision] =
+    useState(0);
+
+  const [sequence, setSequence] =
+    useState(0);
+
+  const [pendingCount, setPendingCount] =
+    useState(0);
+
+  /* ========================================
+     Presence State
+  ======================================== */
+
+  const [participants, setParticipants] =
+    useState<CollaborationParticipant[]>([]);
+
+  const [remoteCursors, setRemoteCursors] =
+    useState<CodeCursorUpdateResponse[]>([]);
+
+  /* ========================================
+     UI State
+  ======================================== */
+
+  const [isLoading, setIsLoading] =
+    useState(false);
+
+  const [isEditable, setIsEditable] =
+    useState(false);
+
+  const [isReady, setIsReady] =
+    useState(false);
+
+  const [isDownloading, setIsDownloading] = useState(false);
+
+  const [isSaving, setIsSaving] =
+    useState(false);
+
+  const [error, setError] =
+    useState<string | null>(null);
+
+  const [lastSavedAt, setLastSavedAt] =
+    useState<string | null>(null);
+
+  const [reloadKey, setReloadKey] =
+    useState(0);
+
+  /* ========================================
+     Keep Editing Permission Updated
+  ======================================== */
+
+  useEffect(() => {
+    canEditRef.current = canEdit;
+
+    servicesRef.current?.refreshPermissions();
+  }, [canEdit]);
+
+  /* ========================================
+     Initialize Collaboration Lifecycle
+  ======================================== */
+
+  useEffect(() => {
+    const lifecycle = ++lifecycleRef.current;
+
+    const controller = new AbortController();
+
+    let disposed = false;
+
+    let syncGeneration = 0;
+
+    let synchronizationReady = false;
+
+    let localUpdateFailed = false;
+
+    let manager: CollaborationManager | null = null;
+
+    let sync: CollaborationSync | null = null;
+
+    let updates: CollaborationUpdates | null = null;
+
+    let presence: CollaborationPresence | null = null;
+
+    let unsubscribe: (() => void) | null = null;
+
+    let connectionTimer:
+      ReturnType<typeof setInterval> | null = null;
+
+    let previousConnection = false;
+
+    const isActive = (): boolean =>
+      !disposed &&
+      lifecycleRef.current === lifecycle;
+
+    /* Reset previous document state */
+
+    servicesRef.current = null;
+
+    documentRef.current = null;
+
+    permissionsRef.current = {
+      ...DEFAULT_PERMISSIONS,
+    };
+
+    manualSaveRef.current = false;
+    downloadRef.current?.abort();
+    downloadRef.current = null;
+    setIsDownloading(false);
+
+    setDocument(null);
+
+    setPermissions({
+      ...DEFAULT_PERMISSIONS,
+    });
+
+    setYDocument(null);
+    setYText(null);
+
+    setContent("");
+
+    setStatistics(
+      getEditorStatistics(""),
+    );
+
+    setSyncStatus("idle");
+    setSyncProgress(0);
+
+    setSaveStatus("saved");
+
+    setRevision(0);
+    setSequence(0);
+    setPendingCount(0);
+
+    setParticipants([]);
+    setRemoteCursors([]);
+
+    setIsEditable(false);
+    setIsReady(false);
+    setIsSaving(false);
+
+    setError(null);
+    setLastSavedAt(null);
+
+    if (
+      !enabled ||
+      !sessionId ||
+      !userId ||
+      !socket
+    ) {
+      setIsLoading(false);
+
+      return;
+    }
+
+    const activeSocket = socket;
+
+    setIsLoading(true);
+
+    /* ======================================
+       Error Reporting
+    ====================================== */
+
+    const reportError = (
+      value: unknown,
+    ): void => {
+      if (!isActive()) return;
+
+      setError(
+        getErrorMessage(value),
+      );
+    };
+
+    /* ======================================
+       Disable Editing
+    ====================================== */
+
+    const disableEditing = (): void => {
+      if (!isActive()) return;
+
+      manager?.setEditable(false);
+
+      presence?.setEnabled(false);
+
+      setIsEditable(false);
+    };
+
+    /* ======================================
+       Apply Editing Permissions
+    ====================================== */
+
+    const refreshPermissions = (): void => {
+      if (!isActive() || !manager) {
+        return;
+      }
+
+      const currentDocument =
+        documentRef.current;
+
+      const currentPermissions =
+        permissionsRef.current;
+
+      const editable =
+        synchronizationReady &&
+        !localUpdateFailed &&
+        activeSocket.isConnected() &&
+        manager.isSynchronized() &&
+        canEditRef.current &&
+        currentPermissions.can_edit &&
+        currentPermissions.can_sync &&
+        currentDocument?.status === "active" &&
+        currentDocument.is_editable === true &&
+        updates?.getSaveStatus() !== "failed";
+
+      manager.setEditable(editable);
+
+      presence?.setEnabled(editable);
+
+      setIsEditable(editable);
+    };
+
+    /* ======================================
+       Begin Synchronization
+    ====================================== */
+
+    const synchronize = (): void => {
+      if (
+        !isActive() ||
+        !manager ||
+        !sync ||
+        !updates
+      ) {
+        return;
+      }
+
+      if (localUpdateFailed) {
+        reportError(
+          "A local update could not be queued. Preserve your code before reloading.",
+        );
+
+        return;
+      }
+
+      syncGeneration += 1;
+
+      synchronizationReady = false;
+
+      disableEditing();
+
+      setIsReady(false);
+
+      setSyncProgress(0);
+
+      if (!activeSocket.isConnected()) {
+        setSyncStatus("out_of_sync");
+
+        return;
+      }
+
+      if (!permissionsRef.current.can_sync) {
+        setSyncStatus("failed");
+
+        reportError(
+          "You do not have permission to synchronize this document.",
+        );
+
+        return;
+      }
+
+      setError(null);
+
+      updates.beginSynchronization();
+
+      sync.synchronize();
+    };
+
+    /* ======================================
+       Handle Disconnection
+    ====================================== */
+
+    const disconnect = (): void => {
+      if (!isActive()) return;
+
+      syncGeneration += 1;
+
+      synchronizationReady = false;
+
+      disableEditing();
+
+      sync?.markDisconnected();
+
+      updates?.markDisconnected();
+
+      presence?.markDisconnected();
+
+      setIsReady(false);
+
+      setSyncProgress(0);
+
+      setSyncStatus("out_of_sync");
+    };
+
+    /* ======================================
+       Monitor Connection Lifecycle
+    ====================================== */
+
+    const checkConnection = (): void => {
+      if (!isActive()) return;
+
+      const connected =
+        activeSocket.isConnected();
+
+      if (connected === previousConnection) {
+        return;
+      }
+
+      previousConnection = connected;
+
+      if (connected) {
+        synchronize();
+      } else {
+        disconnect();
+      }
+    };
+
+    /* ======================================
+       Load Document and Create Services
+    ====================================== */
+
+    const initialize = async (): Promise<void> => {
+      try {
+        const response = await getCodeDocument(
+          sessionId,
+          {
+            signal: controller.signal,
+          },
+        );
+
+        if (!isActive()) return;
+
+        if (!response.permissions.can_view) {
+          throw new Error(
+            "You do not have permission to view this document.",
+          );
+        }
+
+        documentRef.current =
+          response.document;
+
+        permissionsRef.current =
+          response.permissions;
+
+        setDocument(response.document);
+
+        setPermissions(response.permissions);
+
+        setRevision(
+          response.document.revision,
+        );
+
+        setSequence(
+          response.document.last_update_sequence,
+        );
+
+        setSaveStatus(
+          response.save_status,
+        );
+
+        setLastSavedAt(
+          response.document.last_saved_at ?? null,
+        );
+
+        /* ==================================
+           Create Core Yjs Manager
+        ================================== */
+
+        manager = new CollaborationManager({
+          onContentChange: (
+            nextContent,
+            nextStatistics,
+          ) => {
+            if (!isActive()) return;
+
+            setContent(nextContent);
+
+            setStatistics(nextStatistics);
+          },
+
+          onLocalUpdate: (update) => {
+            if (!isActive()) return;
+
+            try {
+              if (!updates) {
+                throw new Error(
+                  "Update queue is unavailable.",
+                );
+              }
+
+              updates.enqueue(update);
+            } catch (value) {
+              localUpdateFailed = true;
+
+              synchronizationReady = false;
+
+              disableEditing();
+
+              setSaveStatus("failed");
+
+              setIsReady(false);
+
+              reportError(value);
+
+              throw value;
+            }
+          },
+
+          onError: (value) => {
+            if (!isActive()) return;
+
+            localUpdateFailed = true;
+
+            synchronizationReady = false;
+
+            disableEditing();
+
+            setIsReady(false);
+
+            setSaveStatus("failed");
+
+            reportError(value);
+          },
+        });
+
+        /* ==================================
+           Create Update Queue
+        ================================== */
+
+        updates = new CollaborationUpdates({
+          sessionId,
+
+          socket: activeSocket,
+
+          manager,
+
+          onPendingChange: (count) => {
+            if (!isActive()) return;
+
+            setPendingCount(count);
+          },
+
+          onSaveStatusChange: (status) => {
+            if (!isActive()) return;
+
+            setSaveStatus(status);
+
+            if (status === "failed") {
+              synchronizationReady = false;
+
+              disableEditing();
+
+              setIsReady(false);
+            }
+          },
+
+          onRevisionChange: (
+            nextRevision,
+            nextSequence,
+          ) => {
+            if (!isActive()) return;
+
+            setRevision(nextRevision);
+
+            setSequence(nextSequence);
+          },
+
+          onResyncRequired: () => {
+            if (!isActive()) return;
+
+            synchronize();
+          },
+
+          onError: reportError,
+        });
+
+        /* ==================================
+           Create Participant Presence
+        ================================== */
+
+        presence = new CollaborationPresence({
+          sessionId,
+
+          userId,
+
+          socket: activeSocket,
+
+          getRevision: () =>
+            updates?.getRevision() ?? 0,
+
+          onParticipantsChange: (value) => {
+            if (!isActive()) return;
+
+            setParticipants(value);
+          },
+
+          onRemoteCursorsChange: (value) => {
+            if (!isActive()) return;
+
+            setRemoteCursors(value);
+          },
+
+          onError: reportError,
+        });
+
+        /* ==================================
+           Create Synchronization Controller
+        ================================== */
+
+        sync = new CollaborationSync({
+          sessionId,
+
+          socket: activeSocket,
+
+          manager,
+
+          documentId: response.document.id,
+
+          onStatusChange: (status) => {
+            if (!isActive()) return;
+
+            setSyncStatus(status);
+
+            if (status !== "synced") {
+              synchronizationReady = false;
+
+              disableEditing();
+
+              setIsReady(false);
+            }
+          },
+
+          onProgress: (progress) => {
+            if (!isActive()) return;
+
+            setSyncProgress(progress);
+          },
+
+          onSynchronized: (metadata) => {
+            const generation = syncGeneration;
+
+            const finish = async (): Promise<void> => {
+              try {
+                if (
+                  !isActive() ||
+                  !updates ||
+                  !manager ||
+                  !presence
+                ) {
+                  return;
+                }
+
+                await updates.completeSynchronization(
+                  metadata.document_id,
+
+                  metadata.revision,
+
+                  metadata.sequence,
+                );
+
+                if (
+                  !isActive() ||
+                  generation !== syncGeneration ||
+                  !activeSocket.isConnected() ||
+                  !manager.isSynchronized() ||
+                  updates.getSaveStatus() === "failed"
+                ) {
+                  return;
+                }
+
+                synchronizationReady = true;
+
+                setContent(
+                  manager.getContent(),
+                );
+
+                setStatistics(
+                  manager.getStatistics(),
+                );
+
+                setRevision(
+                  updates.getRevision(),
+                );
+
+                setSequence(
+                  updates.getSequence(),
+                );
+
+                setSyncStatus("synced");
+
+                setSyncProgress(100);
+
+                setIsReady(true);
+
+                setError(null);
+
+                refreshPermissions();
+              } catch (value) {
+                if (
+                  !isActive() ||
+                  generation !== syncGeneration
+                ) {
+                  return;
+                }
+
+                synchronizationReady = false;
+
+                disableEditing();
+
+                setIsReady(false);
+
+                setSyncStatus("failed");
+
+                reportError(value);
+              }
+            };
+
+            void finish();
+          },
+
+          onError: reportError,
+        });
+
+        /* ==================================
+           Start Service Subscriptions
+        ================================== */
+
+        updates.start();
+
+        sync.start();
+
+        presence.activate(
+          response.document.id,
+        );
+
+        presence.setEnabled(false);
+
+        servicesRef.current = {
+          manager,
+
+          sync,
+
+          updates,
+
+          presence,
+
+          synchronize,
+
+          disconnect,
+
+          refreshPermissions,
+        };
+
+        setYDocument(
+          manager.getDocument(),
+        );
+
+        setYText(
+          manager.getText(),
+        );
+
+        /* ==================================
+           Subscribe to Room Lifecycle
+        ================================== */
+
+        unsubscribe = activeSocket.subscribe(
+          (message) => {
+            if (
+              !isActive() ||
+              message.session_id !== sessionId
+            ) {
+              return;
+            }
+
+            switch (message.type) {
+              case "room.state":
+                checkConnection();
+
+                break;
+
+              case "room.closed":
+              case "session.completed":
+              case "session.cancelled":
+              case "session.expired":
+              case "connection.replaced":
+                previousConnection = false;
+
+                disconnect();
+
+                break;
+
+              default:
+                break;
+            }
+          },
+        );
+
+        /*
+         * SessionSocket provides message subscriptions
+         * but no independent status subscription.
+         *
+         * This lightweight fallback checks connectivity
+         * without creating another WebSocket.
+         */
+
+        connectionTimer = setInterval(
+          checkConnection,
+          250,
+        );
+
+        previousConnection =
+          activeSocket.isConnected();
+
+        if (previousConnection) {
+          synchronize();
+        } else {
+          setSyncStatus("out_of_sync");
+        }
+      } catch (value) {
+        if (!isActive()) return;
+
+        disableEditing();
+
+        setIsReady(false);
+
+        setSyncStatus("failed");
+
+        reportError(value);
+      } finally {
+        if (isActive()) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void initialize();
+
+    /* ======================================
+       Cleanup
+    ====================================== */
+
+    return () => {
+      disposed = true;
+
+      syncGeneration += 1;
+
+      controller.abort();
+      downloadRef.current?.abort();
+      downloadRef.current = null;
+
+      if (connectionTimer !== null) {
+        clearInterval(connectionTimer);
+      }
+
+      unsubscribe?.();
+
+      presence?.destroy();
+
+      updates?.destroy();
+
+      sync?.destroy();
+
+      manager?.destroy();
+
+      servicesRef.current = null;
+
+      /*
+       * Do not destroy or disconnect activeSocket.
+       * It belongs to the session workspace.
+       */
+    };
+  }, [
+    sessionId,
+    userId,
+    socket,
+    enabled,
+    reloadKey,
+  ]);
+
+  /* ========================================
+     Respond to Workspace Connection Status
+  ======================================== */
+
+  useEffect(() => {
+    const services = servicesRef.current;
+
+    if (!services) return;
+
+    if (
+      socketStatus === "disconnected" ||
+      socketStatus === "reconnecting" ||
+      socketStatus === "error"
+    ) {
+      services.disconnect();
+    }
+  }, [socketStatus]);
+
+  /* ========================================
+     Apply Validated Editor Changes
+  ======================================== */
+
+  const applyEditorChanges = useCallback(
+    (
+      expectedText: Y.Text,
+      changes: readonly EditorTextChange[],
+    ): boolean => {
+      const services = servicesRef.current;
+
+      if (
+        !enabled ||
+        !canEdit ||
+        socketStatus !== "connected" ||
+        !socket?.isConnected() ||
+        !services ||
+        documentRef.current?.session_id !== sessionId ||
+        services.manager.getText() !== expectedText ||
+        !services.manager.canEdit()
+      ) {
+        throw new Error("Document editing is currently unavailable.");
+      }
+
+      return services.manager.applyEditorChanges(changes);
+    },
+    [enabled, canEdit, socketStatus, socket, sessionId],
+  );
+
+  /* ========================================
+     Update Local Cursor
+  ======================================== */
+
+  const updateCursor = useCallback(
+    (
+      position: CursorPosition,
+
+      selection: CursorSelection | null = null,
+    ): void => {
+      const services = servicesRef.current;
+
+      if (
+        !services ||
+        !services.manager.canEdit()
+      ) {
+        return;
+      }
+
+      services.presence.updateLocalCursor(
+        position,
+
+        selection,
+      );
+    },
+    [],
+  );
+
+  /* ========================================
+     Clear Local Cursor
+  ======================================== */
+
+  const clearCursor = useCallback((): void => {
+    servicesRef.current?.presence.clearLocalCursor();
+  }, []);
+
+  /* ========================================
+     Request Resynchronization
+  ======================================== */
+
+  const resynchronize = useCallback((): void => {
+    servicesRef.current?.synchronize();
+  }, []);
+
+  /* ========================================
+     Reload Document
+  ======================================== */
+
+  const reloadDocument = useCallback((): void => {
+    const services = servicesRef.current;
+
+    if (
+      services?.updates.hasPendingUpdates() ||
+      services?.updates.getSaveStatus() === "failed"
+    ) {
+      setError(
+        "Preserve your unsaved code before reloading the document.",
+      );
+
+      return;
+    }
+
+    setReloadKey(
+      (previous) => previous + 1,
+    );
+  }, []);
+
+  /* ========================================
+     Manual Document Save
+  ======================================== */
+
+  const saveDocument = useCallback(
+    async (createSnapshot = false): Promise<boolean> => {
+      const services = servicesRef.current;
+      const lifecycle = lifecycleRef.current;
+
+      if (manualSaveRef.current) return false;
+
+      if (
+        !enabled ||
+        !services ||
+        documentRef.current?.session_id !== sessionId
+      ) {
+        setError("Document is currently unavailable.");
+        return false;
+      }
+
+      if (!canEdit || !permissionsRef.current.can_save) {
+        setError("You do not have permission to save this document.");
+        return false;
+      }
+
+      if (socketStatus !== "connected" || !socket?.isConnected()) {
+        setError("Reconnect to the session before saving.");
+        return false;
+      }
+
+      if (!services.sync.isSynchronized()) {
+        setError("Please wait for document synchronization.");
+        return false;
+      }
+
+      if (services.updates.hasPendingUpdates()) {
+        services.updates.flush();
+        setError("Please wait for pending updates to finish saving.");
+        return false;
+      }
+
+      if (
+        !services.manager.canEdit() ||
+        services.updates.getSaveStatus() === "failed"
+      ) {
+        setError("Document saving is currently unavailable.");
+        return false;
+      }
+
+      const expectedRevision = services.updates.getRevision();
+
+      manualSaveRef.current = true;
+      setIsSaving(true);
+      setError(null);
+
+      try {
+        const response = await saveCodeDocument(sessionId, {
+          expected_revision: expectedRevision,
+          create_snapshot: createSnapshot,
+        });
+
+        if (
+          lifecycle !== lifecycleRef.current ||
+          servicesRef.current !== services
+        ) {
+          return false;
+        }
+
+        if (
+          response.document_id !== documentRef.current?.id ||
+          response.session_id !== sessionId
+        ) {
+          throw new Error("Save response document mismatch.");
+        }
+
+        if (response.save_status !== "saved") {
+          setError("The document could not be saved.");
+          return false;
+        }
+
+        setLastSavedAt(response.saved_at ?? null);
+
+        if (
+          !services.updates.hasPendingUpdates() &&
+          services.updates.getRevision() === expectedRevision
+        ) {
+          setSaveStatus(response.save_status);
+        }
+
+        return true;
+      } catch (value) {
+        if (
+          lifecycle === lifecycleRef.current &&
+          servicesRef.current === services
+        ) {
+          setError(getErrorMessage(value));
+        }
+        return false;
+      } finally {
+        if (
+          lifecycle === lifecycleRef.current &&
+          servicesRef.current === services
+        ) {
+          manualSaveRef.current = false;
+          setIsSaving(false);
+        }
+      }
+    },
+    [enabled, canEdit, sessionId, socket, socketStatus],
+  );
+
+  /* ========================================
+     Download Persisted Source Code
+  ======================================== */
+
+  const downloadDocument = useCallback(async (): Promise<boolean> => {
+    const services = servicesRef.current;
+    const currentDocument = documentRef.current;
+    const lifecycle = lifecycleRef.current;
+
+    if (downloadRef.current) return false;
+
+    if (!enabled || !services || !currentDocument ||
+        currentDocument.session_id !== sessionId ||
+        !permissionsRef.current.can_view ||
+        !permissionsRef.current.can_download) {
+      setError("Document download is currently unavailable.");
+      return false;
+    }
+
+    if (socketStatus !== "connected" || !socket?.isConnected() ||
+        !services.sync.isSynchronized() || !isReady ||
+        services.updates.hasPendingUpdates() ||
+        services.updates.getSaveStatus() === "failed" ||
+        manualSaveRef.current) {
+      setError("Wait for document synchronization before downloading.");
+      return false;
+    }
+
+    const controller = new AbortController();
+    const expectedRevision = services.updates.getRevision();
+    downloadRef.current = controller;
+    setIsDownloading(true);
+    setError(null);
+
+    const isCurrent = () =>
+      lifecycleRef.current === lifecycle &&
+      servicesRef.current === services &&
+      downloadRef.current === controller &&
+      !controller.signal.aborted;
+
+    try {
+      const response = await downloadCodeDocument(sessionId, {
+        signal: controller.signal,
+      });
+
+      if (!isCurrent()) return false;
+
+      if (response.document_id !== currentDocument.id ||
+          response.programming_language !== currentDocument.programming_language) {
+        throw new Error("Download response document mismatch.");
+      }
+
+      if (!permissionsRef.current.can_download ||
+          !socket.isConnected() || !services.sync.isSynchronized() ||
+          services.updates.hasPendingUpdates() ||
+          services.updates.getSaveStatus() === "failed" ||
+          services.updates.getRevision() !== expectedRevision ||
+          response.revision !== expectedRevision) {
+        throw new Error("Document changed during download. Please try again.");
+      }
+
+      downloadEditorSource({
+        fileName: response.file_name,
+        language: response.programming_language,
+        content: response.content,
+      });
+      return true;
+    } catch (value) {
+      if (isCurrent()) setError(getErrorMessage(value));
+      return false;
+    } finally {
+      if (isCurrent()) {
+        downloadRef.current = null;
+        setIsDownloading(false);
+      }
+    }
+  }, [enabled, sessionId, socket, socketStatus, isReady]);
+
+  /* ========================================
+     Clear Error
+  ======================================== */
+
+  const clearError = useCallback((): void => {
+    setError(null);
+  }, []);
+
+  /* ========================================
+     Derived State
+  ======================================== */
+
+  const isConnected =
+    socketStatus === "connected";
+
+  const onlineCount = participants.filter(
+    (participant) => participant.is_online,
+  ).length;
+
+  const remoteParticipants = participants.filter(
+    (participant) =>
+      participant.user_id !== userId,
+  );
+
+  /* ========================================
+     Public Hook Interface
+  ======================================== */
+
+  return {
+    /* Document */
+
+    document,
+
+    permissions,
+
+    yDocument,
+
+    yText,
+
+    content,
+
+    statistics,
+
+    /* Synchronization */
+
+    syncStatus,
+
+    syncProgress,
+
+    revision,
+
+    sequence,
+
+    /* Saving */
+
+    saveStatus,
+
+    pendingCount,
+
+    hasPendingUpdates: pendingCount > 0,
+
+    lastSavedAt,
+
+    isSaving,
+    isDownloading,
+
+    /* Presence */
+
+    participants,
+
+    remoteParticipants,
+
+    remoteCursors,
+
+    onlineCount,
+
+    /* UI State */
+
+    isLoading,
+
+    isReady,
+
+    isConnected,
+
+    isEditable:
+      isEditable &&
+      isConnected &&
+      canEdit,
+
+    isReadOnly:
+      !isEditable ||
+      !isConnected ||
+      !canEdit,
+
+    error,
+
+    /* Actions */
+
+    applyEditorChanges,
+
+    updateCursor,
+
+    clearCursor,
+
+    resynchronize,
+
+    reloadDocument,
+
+    saveDocument,
+    downloadDocument,
+
+    clearError,
+  };
+}
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default useCollaborativeEditor;
+
+========== src/services/collaboration/monacoBinding.ts ==========
+
+import type * as monaco from "monaco-editor";
+
+import type * as Y from "yjs";
+
+import {
+  prepareEditorChanges,
+} from "../../utils/editorChanges";
+
+import type {
+  EditorTextChange,
+} from "../../utils/editorChanges";
+
+/* ==========================================
+   Monaco Binding Options
+========================================== */
+
+export interface MonacoBindingOptions {
+  editor: monaco.editor.IStandaloneCodeEditor;
+
+  yText: Y.Text;
+
+  applyEditorChanges: (
+    changes: readonly EditorTextChange[],
+  ) => boolean;
+
+  canEdit: () => boolean;
+
+  onError?: (error: Error) => void;
+}
+
+/* ==========================================
+   Validated Monaco Yjs Binding
+========================================== */
+
+export class MonacoBinding {
+  private readonly options: MonacoBindingOptions;
+
+  private readonly editor:
+    monaco.editor.IStandaloneCodeEditor;
+
+  private readonly model:
+    monaco.editor.ITextModel;
+
+  private readonly yText: Y.Text;
+
+  private readonly disposables:
+    monaco.IDisposable[] = [];
+
+  private destroyed = false;
+
+  private observingSharedText = false;
+
+  private observedDocument: Y.Doc | null = null;
+
+  private applyingRemoteChanges = false;
+
+  private applyingLocalChanges = false;
+
+  private readOnly = true;
+
+  private failed = false;
+
+  /* ========================================
+     Constructor
+  ======================================== */
+
+  constructor(options: MonacoBindingOptions) {
+    this.options = options;
+
+    this.editor = options.editor;
+
+    this.yText = options.yText;
+
+    const model = this.editor.getModel();
+
+    if (!model || model.isDisposed()) {
+      throw new Error(
+        "Monaco editor model is unavailable.",
+      );
+    }
+
+    if (!this.yText.doc) {
+      throw new Error(
+        "Shared Yjs document is unavailable.",
+      );
+    }
+
+    this.model = model;
+
+    this.setReadOnly(true);
+
+    try {
+      this.synchronizeModel();
+
+      this.yText.observe(
+        this.handleSharedTextChange,
+      );
+
+      this.observingSharedText = true;
+
+      this.disposables.push(
+        this.model.onDidChangeContent(
+          this.handleModelChange,
+        ),
+      );
+
+      this.disposables.push(
+        this.model.onWillDispose(() => {
+          this.destroy();
+        }),
+      );
+
+      this.disposables.push(
+        this.editor.onDidDispose(() => {
+          this.destroy();
+        }),
+      );
+
+      this.disposables.push(
+        this.editor.onDidChangeModel(() => {
+          this.destroy();
+        }),
+      );
+
+      this.yText.doc.on(
+        "destroy",
+        this.handleDocumentDestroy,
+      );
+
+      this.observedDocument = this.yText.doc;
+    } catch (error) {
+      this.destroy();
+
+      throw error;
+    }
+  }
+
+  /* ========================================
+     Error Reporting
+  ======================================== */
+
+  private reportError(error: unknown): void {
+    const normalized =
+      error instanceof Error
+        ? error
+        : new Error(String(error));
+
+    this.options.onError?.(normalized);
+  }
+
+  /* ========================================
+     Validate Model Lifecycle
+  ======================================== */
+
+  private isActive(): boolean {
+    return (
+      !this.destroyed &&
+      !this.model.isDisposed() &&
+      this.editor.getModel() === this.model
+    );
+  }
+
+  /* ========================================
+     Validate Line Endings
+
+     Monaco normalizes line endings.
+     Reject unsupported content rather than
+     silently changing the shared document.
+  ======================================== */
+
+  private validateLineEndings(
+    content: string,
+  ): void {
+    if (content.includes("\r")) {
+      throw new Error(
+        "Collaborative editing currently requires LF line endings.",
+      );
+    }
+  }
+
+  /* ========================================
+     Synchronize Monaco From Yjs
+  ======================================== */
+
+  private synchronizeModel(): void {
+    if (!this.isActive()) {
+      return;
+    }
+
+    const content = this.yText.toString();
+
+    this.validateLineEndings(content);
+
+    if (this.model.getValue() === content) {
+      return;
+    }
+
+    this.applyingRemoteChanges = true;
+
+    try {
+      const selections =
+        this.editor.getSelections();
+
+      const scrollTop =
+        this.editor.getScrollTop();
+
+      const scrollLeft =
+        this.editor.getScrollLeft();
+
+      this.model.setValue(content);
+
+      if (this.model.getValue() !== content) {
+        throw new Error(
+          "Monaco content differs from the shared document.",
+        );
+      }
+
+      if (selections?.length) {
+        this.editor.setSelections(selections);
+      }
+
+      this.editor.setScrollPosition({
+        scrollTop,
+        scrollLeft,
+      });
+    } finally {
+      this.applyingRemoteChanges = false;
+    }
+  }
+
+  /* ========================================
+     Handle Incoming Yjs Changes
+  ======================================== */
+
+  private readonly handleSharedTextChange =
+    (): void => {
+      if (
+        !this.isActive() ||
+        this.applyingLocalChanges
+      ) {
+        return;
+      }
+
+      try {
+        this.synchronizeModel();
+      } catch (error) {
+        this.failed = true;
+
+        this.setReadOnly(true);
+
+        this.reportError(error);
+      }
+    };
+
+  /* ========================================
+     Handle Local Monaco Changes
+  ======================================== */
+
+  private readonly handleModelChange = (
+    event: monaco.editor.IModelContentChangedEvent,
+  ): void => {
+    if (
+      !this.isActive() ||
+      this.applyingRemoteChanges ||
+      this.applyingLocalChanges
+    ) {
+      return;
+    }
+
+    try {
+      if (
+        this.readOnly ||
+        this.failed ||
+        !this.options.canEdit()
+      ) {
+        throw new Error(
+          "Document is read-only.",
+        );
+      }
+
+      const currentContent =
+        this.yText.toString();
+
+      const modelContent =
+        this.model.getValue();
+
+      this.validateLineEndings(currentContent);
+
+      this.validateLineEndings(modelContent);
+
+      if (event.isEolChange) {
+        throw new Error(
+          "Changing document line endings is not supported.",
+        );
+      }
+
+      const changes: EditorTextChange[] =
+        event.changes.map((change) => ({
+          rangeOffset: change.rangeOffset,
+
+          rangeLength: change.rangeLength,
+
+          text: change.text,
+        }));
+
+      const prepared = prepareEditorChanges(
+        currentContent,
+        changes,
+      );
+
+      if (prepared.content !== modelContent) {
+        throw new Error(
+          "Editor changes do not match the shared document.",
+        );
+      }
+
+      if (!prepared.hasChanges) {
+        return;
+      }
+
+      this.applyingLocalChanges = true;
+
+      try {
+        const applied =
+          this.options.applyEditorChanges(
+            prepared.changes,
+          );
+
+        if (
+          !applied ||
+          this.yText.toString() !== modelContent
+        ) {
+          throw new Error(
+            "Unable to apply editor changes.",
+          );
+        }
+
+        if (!this.options.canEdit()) {
+          this.setReadOnly(true);
+        }
+      } finally {
+        this.applyingLocalChanges = false;
+      }
+    } catch (error) {
+      try {
+        this.synchronizeModel();
+
+        if (!this.options.canEdit()) {
+          this.setReadOnly(true);
+        }
+      } catch (recoveryError) {
+        this.failed = true;
+
+        this.setReadOnly(true);
+
+        this.reportError(recoveryError);
+      }
+
+      this.reportError(error);
+    }
+  };
+
+  /* ========================================
+     Update Editing Permissions
+  ======================================== */
+
+  setReadOnly(value: boolean): void {
+    if (!this.isActive()) {
+      return;
+    }
+
+    this.readOnly =
+      value ||
+      this.failed ||
+      !this.options.canEdit();
+
+    this.editor.updateOptions({
+      readOnly: this.readOnly,
+
+      domReadOnly: this.readOnly,
+    });
+  }
+
+  /* ========================================
+     Retrieve Binding Status
+  ======================================== */
+
+  isReadOnly(): boolean {
+    return (
+      this.destroyed ||
+      this.failed ||
+      this.readOnly ||
+      !this.options.canEdit()
+    );
+  }
+
+  /* ========================================
+     Handle Yjs Document Destruction
+  ======================================== */
+
+  private readonly handleDocumentDestroy =
+    (): void => {
+      this.destroy();
+    };
+
+  /* ========================================
+     Destroy Monaco Binding
+  ======================================== */
+
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    this.setReadOnly(true);
+
+    this.destroyed = true;
+
+    this.readOnly = true;
+
+    if (this.observingSharedText) {
+      this.observingSharedText = false;
+
+      this.yText.unobserve(
+        this.handleSharedTextChange,
+      );
+    }
+
+    if (this.observedDocument) {
+      this.observedDocument.off(
+        "destroy",
+        this.handleDocumentDestroy,
+      );
+
+      this.observedDocument = null;
+    }
+
+    for (const disposable of this.disposables) {
+      disposable.dispose();
+    }
+
+    this.disposables.length = 0;
+  }
+}
+
+export default MonacoBinding;
+
+========== src/types/editor.ts ==========
+
+
+import type {
+  EditorLanguage,
+  EditorStatistics,
+  CursorPosition,
+} from "./collaboration";
+
+/* ==========================================
+   Editor Configuration
+========================================== */
+
+export const EDITOR_UI_CONFIG = Object.freeze({
+  MIN_FONT_SIZE: 10,
+
+  MAX_FONT_SIZE: 24,
+
+  DEFAULT_FONT_SIZE: 14,
+
+  FONT_SIZE_STEP: 1,
+
+  DEFAULT_WORD_WRAP: false,
+
+  DEFAULT_MINIMAP: false,
+});
+
+/* ==========================================
+   Editor Preferences
+========================================== */
+
+export interface EditorPreferences {
+  fontSize: number;
+
+  wordWrap: boolean;
+
+  showMinimap: boolean;
+}
+
+/* ==========================================
+   Default Editor Preferences
+========================================== */
+
+export const DEFAULT_EDITOR_PREFERENCES:
+  Readonly<EditorPreferences> = Object.freeze({
+    fontSize: EDITOR_UI_CONFIG.DEFAULT_FONT_SIZE,
+
+    wordWrap: EDITOR_UI_CONFIG.DEFAULT_WORD_WRAP,
+
+    showMinimap: EDITOR_UI_CONFIG.DEFAULT_MINIMAP,
+  });
+
+/* ==========================================
+   Toolbar Connection Status
+========================================== */
+
+export type EditorToolbarConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "disconnected"
+  | "error";
+
+/* ==========================================
+   Toolbar Synchronization Status
+========================================== */
+
+export type EditorToolbarSyncStatus =
+  | "idle"
+  | "syncing"
+  | "synced"
+  | "out_of_sync"
+  | "error";
+
+/* ==========================================
+   Toolbar Save Status
+========================================== */
+
+export type EditorToolbarSaveStatus =
+  | "idle"
+  | "saving"
+  | "saved"
+  | "unsaved"
+  | "error";
+
+/* ==========================================
+   Editor Toolbar Properties
+========================================== */
+
+export interface EditorToolbarProps {
+  fileName: string;
+
+  language: EditorLanguage;
+
+  preferences: EditorPreferences;
+
+  connectionStatus: EditorToolbarConnectionStatus;
+
+  syncStatus: EditorToolbarSyncStatus;
+
+  saveStatus: EditorToolbarSaveStatus;
+
+  onlineCount: number;
+
+  readOnly?: boolean;
+
+  isLoading?: boolean;
+
+  isSaving?: boolean;
+
+  isDownloading?: boolean;
+
+  isFullscreen?: boolean;
+
+  hasPendingUpdates?: boolean;
+
+  canSave?: boolean;
+
+  canDownload?: boolean;
+
+  canViewSnapshots?: boolean;
+
+  className?: string;
+
+  onSave?: () => void;
+
+  onDownload?: () => void;
+
+  onViewSnapshots?: () => void;
+
+  onResynchronize?: () => void;
+
+  onFontSizeChange?: (
+    fontSize: number,
+  ) => void;
+
+  onWordWrapChange?: (
+    enabled: boolean,
+  ) => void;
+
+  onMinimapChange?: (
+    enabled: boolean,
+  ) => void;
+
+  onFullscreenToggle?: () => void;
+
+  onResetPreferences?: () => void;
+}
+
+/* ==========================================
+   Normalize Editor Font Size
+========================================== */
+
+export function normalizeEditorFontSize(
+  fontSize: number,
+): number {
+  if (!Number.isFinite(fontSize)) {
+    return EDITOR_UI_CONFIG.DEFAULT_FONT_SIZE;
+  }
+
+  return Math.min(
+    EDITOR_UI_CONFIG.MAX_FONT_SIZE,
+
+    Math.max(
+      EDITOR_UI_CONFIG.MIN_FONT_SIZE,
+
+      Math.round(fontSize),
+    ),
+  );
+}
+
+/* ==========================================
+   Normalize Editor Preferences
+========================================== */
+
+export function normalizeEditorPreferences(
+  preferences: Partial<EditorPreferences>,
+): EditorPreferences {
+  return {
+    fontSize: normalizeEditorFontSize(
+      preferences.fontSize ??
+        DEFAULT_EDITOR_PREFERENCES.fontSize,
+    ),
+
+    wordWrap:
+      typeof preferences.wordWrap === "boolean"
+        ? preferences.wordWrap
+        : DEFAULT_EDITOR_PREFERENCES.wordWrap,
+
+    showMinimap:
+      typeof preferences.showMinimap === "boolean"
+        ? preferences.showMinimap
+        : DEFAULT_EDITOR_PREFERENCES.showMinimap,
+  };
+}
+
+/* ==========================================
+   Editor Encoding
+========================================== */
+
+export type EditorEncoding = "UTF-8";
+
+/* ==========================================
+   Editor Line Ending
+========================================== */
+
+export type EditorLineEnding =
+  | "LF"
+  | "CRLF";
+
+/* ==========================================
+   Editor Status Bar Properties
+========================================== */
+
+export interface EditorStatusBarProps {
+  language: EditorLanguage;
+
+  statistics: EditorStatistics;
+
+  cursorPosition?: CursorPosition | null;
+
+  selectionLength?: number;
+
+  encoding?: EditorEncoding;
+
+  lineEnding?: EditorLineEnding;
+
+  revision: number;
+
+  sequence?: number;
+
+  pendingCount: number;
+
+  syncStatus: EditorToolbarSyncStatus;
+
+  syncProgress?: number;
+
+  connectionStatus: EditorToolbarConnectionStatus;
+
+  saveStatus: EditorToolbarSaveStatus;
+
+  lastSavedAt?: string | null;
+
+  readOnly?: boolean;
+
+  isLoading?: boolean;
+
+  className?: string;
+}
+
+/* ==========================================
+   Normalize Status Bar Count
+========================================== */
+
+export function normalizeEditorCount(
+  value: number,
+): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    return 0;
+  }
+
+  return value;
+}
+
+/* ==========================================
+   Normalize Synchronization Progress
+========================================== */
+
+export function normalizeEditorProgress(
+  progress: number,
+): number {
+  if (!Number.isFinite(progress)) {
+    return 0;
+  }
+
+  return Math.min(
+    100,
+
+    Math.max(
+      0,
+
+      Math.round(progress),
+    ),
+  );
+}
+
+========== src/config/monaco.ts ==========
+
+
+import * as monaco from "monaco-editor";
+
+import { loader } from "@monaco-editor/react";
+
+import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
+
+import TypeScriptWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
+
+/* ==========================================
+   Monaco Editor Environment
+========================================== */
+
+interface MonacoWorkerEnvironment {
+  getWorker(
+    moduleId: string,
+    label: string,
+  ): Worker;
+}
+
+type MonacoGlobalScope = typeof globalThis & {
+  MonacoEnvironment?: MonacoWorkerEnvironment;
+};
+
+/* ==========================================
+   Configuration State
+========================================== */
+
+let isConfigured = false;
+
+/* ==========================================
+   Configure Monaco Web Workers
+========================================== */
+
+export function configureMonaco(): void {
+  if (isConfigured) {
+    return;
+  }
+
+  const scope =
+    globalThis as MonacoGlobalScope;
+
+  scope.MonacoEnvironment = {
+    getWorker(
+      _moduleId: string,
+      label: string,
+    ): Worker {
+      switch (label) {
+        case "typescript":
+        case "javascript":
+          return new TypeScriptWorker();
+
+        default:
+          return new EditorWorker();
+      }
+    },
+  };
+
+  /* ========================================
+     Use Locally Installed Monaco
+  ======================================== */
+
+  loader.config({
+    monaco,
+  });
+
+  isConfigured = true;
+}
+
+/* ==========================================
+   Configuration Status
+========================================== */
+
+export function isMonacoConfigured(): boolean {
+  return isConfigured;
+}
+
+/* ==========================================
+   Monaco Editor Themes
+========================================== */
+
+export const MONACO_THEMES = Object.freeze({
+  LIGHT: "mentor-student-light",
+
+  DARK: "mentor-student-dark",
+} as const);
+
+/* ==========================================
+   Register Custom Editor Themes
+========================================== */
+
+export function registerMonacoThemes(): void {
+  monaco.editor.defineTheme(
+    MONACO_THEMES.LIGHT,
+    {
+      base: "vs",
+
+      inherit: true,
+
+      rules: [],
+
+      colors: {
+        "editor.background": "#FFFFFF",
+
+        "editor.foreground": "#1F2937",
+
+        "editorLineNumber.foreground":
+          "#9CA3AF",
+
+        "editorLineNumber.activeForeground":
+          "#374151",
+
+        "editorCursor.foreground":
+          "#6366F1",
+
+        "editor.selectionBackground":
+          "#6366F130",
+
+        "editor.inactiveSelectionBackground":
+          "#6366F115",
+
+        "editor.lineHighlightBackground":
+          "#F8FAFC",
+
+        "editorIndentGuide.background1":
+          "#E5E7EB",
+
+        "editorIndentGuide.activeBackground1":
+          "#CBD5E1",
+
+        "editorWhitespace.foreground":
+          "#D1D5DB",
+
+        "editorGutter.background":
+          "#FFFFFF",
+
+        "editorWidget.background":
+          "#FFFFFF",
+
+        "editorWidget.border":
+          "#E5E7EB",
+
+        "editorSuggestWidget.background":
+          "#FFFFFF",
+
+        "editorSuggestWidget.border":
+          "#E5E7EB",
+
+        "editorSuggestWidget.selectedBackground":
+          "#EEF2FF",
+
+        "scrollbarSlider.background":
+          "#94A3B840",
+
+        "scrollbarSlider.hoverBackground":
+          "#94A3B870",
+
+        "scrollbarSlider.activeBackground":
+          "#94A3B890",
+      },
+    },
+  );
+
+  monaco.editor.defineTheme(
+    MONACO_THEMES.DARK,
+    {
+      base: "vs-dark",
+
+      inherit: true,
+
+      rules: [],
+
+      colors: {
+        "editor.background": "#18181B",
+
+        "editor.foreground": "#E4E4E7",
+
+        "editorLineNumber.foreground":
+          "#52525B",
+
+        "editorLineNumber.activeForeground":
+          "#D4D4D8",
+
+        "editorCursor.foreground":
+          "#A78BFA",
+
+        "editor.selectionBackground":
+          "#8B5CF640",
+
+        "editor.inactiveSelectionBackground":
+          "#8B5CF620",
+
+        "editor.lineHighlightBackground":
+          "#FFFFFF05",
+
+        "editorIndentGuide.background1":
+          "#27272A",
+
+        "editorIndentGuide.activeBackground1":
+          "#52525B",
+
+        "editorWhitespace.foreground":
+          "#3F3F46",
+
+        "editorGutter.background":
+          "#18181B",
+
+        "editorWidget.background":
+          "#27272A",
+
+        "editorWidget.border":
+          "#3F3F46",
+
+        "editorSuggestWidget.background":
+          "#27272A",
+
+        "editorSuggestWidget.border":
+          "#3F3F46",
+
+        "editorSuggestWidget.selectedBackground":
+          "#8B5CF630",
+
+        "scrollbarSlider.background":
+          "#71717A30",
+
+        "scrollbarSlider.hoverBackground":
+          "#71717A60",
+
+        "scrollbarSlider.activeBackground":
+          "#71717A90",
+      },
+    },
+  );
+}
+
+/* ==========================================
+   Default Editor Options
+========================================== */
+
+export const DEFAULT_MONACO_OPTIONS:
+  monaco.editor.IStandaloneEditorConstructionOptions =
+  {
+    automaticLayout: true,
+
+    fontFamily:
+      '"SF Mono", "JetBrains Mono", ' +
+      '"Fira Code", Consolas, monospace',
+
+    fontSize: 14,
+
+    fontWeight: "400",
+
+    fontLigatures: true,
+
+    lineHeight: 24,
+
+    tabSize: 4,
+
+    insertSpaces: true,
+
+    detectIndentation: false,
+
+    lineNumbers: "on",
+
+    lineNumbersMinChars: 3,
+
+    glyphMargin: false,
+
+    folding: true,
+
+    foldingHighlight: true,
+
+    showFoldingControls: "mouseover",
+
+    minimap: {
+      enabled: false,
+    },
+
+    scrollbar: {
+      vertical: "auto",
+
+      horizontal: "auto",
+
+      verticalScrollbarSize: 8,
+
+      horizontalScrollbarSize: 8,
+
+      useShadows: false,
+    },
+
+    padding: {
+      top: 16,
+
+      bottom: 16,
+    },
+
+    scrollBeyondLastLine: false,
+
+    smoothScrolling: true,
+
+    cursorBlinking: "smooth",
+
+    cursorSmoothCaretAnimation: "on",
+
+    cursorStyle: "line",
+
+    cursorWidth: 2,
+
+    renderLineHighlight: "line",
+
+    renderWhitespace: "selection",
+
+    roundedSelection: true,
+
+    wordWrap: "off",
+
+    wrappingIndent: "same",
+
+    bracketPairColorization: {
+      enabled: true,
+    },
+
+    guides: {
+      indentation: true,
+
+      highlightActiveIndentation: true,
+
+      bracketPairs: true,
+    },
+
+    autoClosingBrackets: "languageDefined",
+
+    autoClosingQuotes: "languageDefined",
+
+    autoSurround: "languageDefined",
+
+    formatOnPaste: false,
+
+    formatOnType: false,
+
+    quickSuggestions: true,
+
+    suggestOnTriggerCharacters: true,
+
+    acceptSuggestionOnEnter: "on",
+
+    snippetSuggestions: "inline",
+
+    parameterHints: {
+      enabled: true,
+    },
+
+    /* ========================================
+       Monaco 0.58.0 Compatible Hover Options
+    ======================================== */
+
+    hover: {
+      enabled: "on",
+
+      delay: 300,
+    },
+
+    contextmenu: true,
+
+    mouseWheelZoom: true,
+
+    links: false,
+
+    dragAndDrop: false,
+
+    stickyScroll: {
+      enabled: false,
+    },
+
+    overviewRulerLanes: 0,
+
+    overviewRulerBorder: false,
+
+    renderValidationDecorations: "on",
+
+    readOnly: true,
+
+    domReadOnly: true,
+
+    accessibilitySupport: "auto",
+
+    ariaLabel: "Collaborative code editor",
+  };
+
+/* ==========================================
+   Initialize Monaco
+========================================== */
+
+export function initializeMonaco(): void {
+  configureMonaco();
+
+  registerMonacoThemes();
+}
+
+/* ==========================================
+   Exports
+========================================== */
+
+export { monaco };
+
+export default initializeMonaco;

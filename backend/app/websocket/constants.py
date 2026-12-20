@@ -204,6 +204,10 @@ class WebSocketEventType(str, Enum):
 
     WEBRTC_ICE_CANDIDATE = "webrtc.ice_candidate"
 
+    WEBRTC_CONFIGURATION_REQUEST = "webrtc.configuration_request"
+
+    WEBRTC_CONFIGURATION = "webrtc.configuration"
+
     WEBRTC_READY = "webrtc.ready"
 
     WEBRTC_HANGUP = "webrtc.hangup"
@@ -514,6 +518,8 @@ WEBRTC_CLIENT_EVENTS = frozenset({
 
     WebSocketEventType.WEBRTC_ICE_CANDIDATE,
 
+    WebSocketEventType.WEBRTC_CONFIGURATION_REQUEST,
+
     WebSocketEventType.WEBRTC_READY,
 
     WebSocketEventType.WEBRTC_HANGUP,
@@ -524,6 +530,7 @@ WEBRTC_CLIENT_EVENTS = frozenset({
 
 
 WEBRTC_SERVER_ONLY_EVENTS = frozenset({
+    WebSocketEventType.WEBRTC_CONFIGURATION,
     WebSocketEventType.WEBRTC_CALL_STATE,
     WebSocketEventType.WEBRTC_MEDIA_STATE,
     WebSocketEventType.WEBRTC_ERROR,

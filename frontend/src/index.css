@@ -588,3 +588,133 @@
     animation: none;
   }
 }
+
+/* ==========================================
+   Collaborative Editor Remote Cursors
+========================================== */
+
+:root {
+  --collaboration-mentor-color: #8b5cf6;
+  --collaboration-mentor-label: #7c3aed;
+  --collaboration-mentor-selection: rgba(139, 92, 246, 0.18);
+  --collaboration-student-color: #14b8a6;
+  --collaboration-student-label: #0f766e;
+  --collaboration-student-selection: rgba(20, 184, 166, 0.18);
+  --collaboration-label-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+:root.dark {
+  --collaboration-mentor-color: #a78bfa;
+  --collaboration-mentor-label: #7c3aed;
+  --collaboration-mentor-selection: rgba(139, 92, 246, 0.28);
+  --collaboration-student-color: #2dd4bf;
+  --collaboration-student-label: #0f766e;
+  --collaboration-student-selection: rgba(20, 184, 166, 0.25);
+  --collaboration-label-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+.monaco-editor .collaboration-remote-cursor {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  vertical-align: text-bottom;
+  pointer-events: none;
+  user-select: none;
+}
+
+.monaco-editor .collaboration-remote-cursor::before {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  left: -1px;
+  width: 2px;
+  border-radius: 2px;
+  background-color: var(--remote-cursor-color);
+  content: "";
+  pointer-events: none;
+}
+
+.monaco-editor .collaboration-remote-cursor::after {
+  position: absolute;
+  top: -2px;
+  left: -1px;
+  width: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background-color: var(--remote-cursor-color);
+  content: "";
+  pointer-events: none;
+}
+
+.monaco-editor .collaboration-remote-cursor-mentor {
+  --remote-cursor-color: var(--collaboration-mentor-color);
+}
+
+.monaco-editor .collaboration-remote-cursor-student {
+  --remote-cursor-color: var(--collaboration-student-color);
+}
+
+.monaco-editor .collaboration-remote-selection {
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.monaco-editor .collaboration-remote-selection-mentor {
+  background-color: var(--collaboration-mentor-selection);
+}
+
+.monaco-editor .collaboration-remote-selection-student {
+  background-color: var(--collaboration-student-selection);
+}
+
+.monaco-editor .collaboration-remote-label {
+  padding: 2px 7px;
+  margin-inline: 3px;
+  border-radius: 5px;
+  color: #ffffff;
+  font-family: var(--app-font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0;
+  white-space: nowrap;
+  box-shadow: var(--collaboration-label-shadow);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.monaco-editor .collaboration-remote-label-mentor {
+  background-color: var(--collaboration-mentor-label);
+}
+
+.monaco-editor .collaboration-remote-label-student {
+  background-color: var(--collaboration-student-label);
+}
+
+@media (max-width: 767px) {
+  .monaco-editor .collaboration-remote-label {
+    padding: 2px 5px;
+    margin-inline: 2px;
+    font-size: 9px;
+    border-radius: 4px;
+  }
+}
+
+@media (forced-colors: active) {
+  .monaco-editor .collaboration-remote-cursor::before,
+  .monaco-editor .collaboration-remote-cursor::after {
+    background-color: Highlight;
+  }
+
+  .monaco-editor .collaboration-remote-selection {
+    outline: 1px solid Highlight;
+  }
+
+  .monaco-editor .collaboration-remote-label {
+    border: 1px solid Highlight;
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}

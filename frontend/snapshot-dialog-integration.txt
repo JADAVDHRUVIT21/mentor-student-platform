@@ -1,0 +1,3167 @@
+﻿
+========== src/components/ui/Dialog.tsx ==========
+
+
+import {
+  useEffect,
+  useId,
+  useRef,
+} from "react";
+
+import type {
+  HTMLAttributes,
+  ReactNode,
+} from "react";
+
+import { createPortal } from "react-dom";
+
+import {
+  X,
+  AlertTriangle,
+} from "lucide-react";
+
+import { cn } from "../../utils/cn";
+
+import { Button } from "./Button";
+
+/* ==========================================
+   Dialog Types
+========================================== */
+
+export type DialogSize =
+  | "sm"
+  | "md"
+  | "lg"
+  | "xl"
+  | "2xl"
+  | "full";
+
+export type DialogCloseReason =
+  | "escape"
+  | "backdrop"
+  | "close-button"
+  | "native-close";
+
+/* ==========================================
+   Dialog Properties
+========================================== */
+
+export interface DialogProps {
+  open: boolean;
+
+  onClose: (
+    reason: DialogCloseReason,
+  ) => void;
+
+  children: ReactNode;
+
+  title: string;
+
+  description?: string;
+
+  size?: DialogSize;
+
+  footer?: ReactNode;
+
+  showCloseButton?: boolean;
+
+  closeOnEscape?: boolean;
+
+  closeOnBackdrop?: boolean;
+
+  isBusy?: boolean;
+
+  className?: string;
+
+  contentClassName?: string;
+}
+
+/* ==========================================
+   Dialog Size Styles
+========================================== */
+
+const SIZE_STYLES: Record<
+  DialogSize,
+  string
+> = {
+  sm: "max-w-sm",
+
+  md: "max-w-lg",
+
+  lg: "max-w-2xl",
+
+  xl: "max-w-4xl",
+
+  "2xl": "max-w-6xl",
+
+  full: "max-w-[calc(100%-2rem)]",
+};
+
+/* ==========================================
+   Shared Scroll Lock
+========================================== */
+
+let scrollLockCount = 0;
+
+let previousBodyOverflow = "";
+
+function lockBodyScroll(): () => void {
+  if (scrollLockCount === 0) {
+    previousBodyOverflow =
+      document.body.style.overflow;
+
+    document.body.style.overflow =
+      "hidden";
+  }
+
+  scrollLockCount += 1;
+
+  let released = false;
+
+  return () => {
+    if (released) {
+      return;
+    }
+
+    released = true;
+
+    scrollLockCount = Math.max(
+      0,
+      scrollLockCount - 1,
+    );
+
+    if (scrollLockCount === 0) {
+      document.body.style.overflow =
+        previousBodyOverflow;
+    }
+  };
+}
+
+/* ==========================================
+   Dialog Component
+========================================== */
+
+export function Dialog({
+  open,
+  onClose,
+  children,
+
+  title,
+  description,
+
+  size = "md",
+
+  footer,
+
+  showCloseButton = true,
+
+  closeOnEscape = true,
+  closeOnBackdrop = true,
+
+  isBusy = false,
+
+  className,
+  contentClassName,
+}: DialogProps) {
+  const dialogRef =
+    useRef<HTMLDialogElement>(null);
+
+  const titleId = useId();
+
+  const descriptionId = useId();
+
+  const backdropPointerDown =
+    useRef(false);
+
+  /* ==========================================
+     Native Dialog Lifecycle
+  ========================================== */
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+
+    if (!dialog || !open) {
+      return;
+    }
+
+    const previouslyFocused =
+      document.activeElement;
+
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+
+    const unlockScroll =
+      lockBodyScroll();
+
+    return () => {
+      if (dialog.open) {
+        dialog.close();
+      }
+
+      unlockScroll();
+
+      if (
+        previouslyFocused instanceof HTMLElement &&
+        previouslyFocused.isConnected &&
+        !previouslyFocused.closest("[inert]")
+      ) {
+        previouslyFocused.focus({
+          preventScroll: true,
+        });
+      }
+    };
+  }, [open]);
+
+  /* ==========================================
+     Close Request
+  ========================================== */
+
+  function requestClose(
+    reason: DialogCloseReason,
+  ): void {
+    if (!isBusy) {
+      onClose(reason);
+    }
+  }
+
+  /* ==========================================
+     Browser Environment Guard
+  ========================================== */
+
+  if (
+    typeof document === "undefined" ||
+    !open
+  ) {
+    return null;
+  }
+
+  /* ==========================================
+     Render Dialog
+  ========================================== */
+
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      aria-describedby={
+        description
+          ? descriptionId
+          : undefined
+      }
+      aria-modal="true"
+      aria-busy={isBusy || undefined}
+      onCancel={(event) => {
+        event.preventDefault();
+
+        if (closeOnEscape) {
+          requestClose("escape");
+        }
+      }}
+      onClose={(event) => {
+        // Ignore queued close events from
+        // effect cleanup or StrictMode.
+        if (
+          open &&
+          !event.currentTarget.open
+        ) {
+          onClose("native-close");
+        }
+      }}
+      onPointerDown={(event) => {
+        backdropPointerDown.current =
+          event.target === event.currentTarget;
+      }}
+      onPointerCancel={() => {
+        backdropPointerDown.current = false;
+      }}
+      onClick={(event) => {
+        const startedOnBackdrop =
+          backdropPointerDown.current;
+
+        backdropPointerDown.current = false;
+
+        if (
+          closeOnBackdrop &&
+          startedOnBackdrop &&
+          event.target === event.currentTarget
+        ) {
+          requestClose("backdrop");
+        }
+      }}
+      className={cn(
+        "fixed inset-0 m-auto",
+        "w-[calc(100%-2rem)]",
+
+        "max-h-[calc(100dvh-2rem)]",
+
+        "overflow-hidden p-0",
+        "rounded-window",
+
+        "border border-border",
+        "bg-surface text-foreground",
+
+        "shadow-floating",
+
+        "backdrop:bg-black/45",
+        "backdrop:backdrop-blur-sm",
+
+        "open:animate-scale-in",
+        "motion-reduce:animate-none",
+
+        SIZE_STYLES[size],
+
+        className,
+      )}
+    >
+      <div
+        className="
+          flex max-h-[calc(100dvh-2rem)]
+          min-w-0 flex-col
+        "
+      >
+        {/* Dialog Header */}
+
+        <div
+          className="
+            flex shrink-0 items-start
+            justify-between gap-4
+            border-b border-border
+            px-5 py-4 sm:px-6 sm:py-5
+          "
+        >
+          <div className="min-w-0 flex-1">
+            <h2
+              id={titleId}
+              className="
+                break-words text-lg
+                font-semibold tracking-tight
+                text-foreground sm:text-xl
+              "
+            >
+              {title}
+            </h2>
+
+            {description && (
+              <p
+                id={descriptionId}
+                className="
+                  mt-1.5 text-sm
+                  leading-relaxed
+                  text-muted-foreground
+                "
+              >
+                {description}
+              </p>
+            )}
+          </div>
+
+          {/* Close Button */}
+
+          {showCloseButton && (
+            <button
+              type="button"
+              disabled={isBusy}
+              aria-label="Close dialog"
+              title="Close dialog"
+              onClick={() => {
+                requestClose("close-button");
+              }}
+              className={cn(
+                "flex size-9 shrink-0",
+                "items-center justify-center",
+                "rounded-full",
+
+                "bg-surface-secondary",
+                "text-muted-foreground",
+
+                "transition-smooth",
+
+                "enabled:hover:bg-surface-hover",
+                "enabled:hover:text-foreground",
+
+                "focus-visible:outline-none",
+                "focus-visible:ring-2",
+                "focus-visible:ring-ring",
+
+                "disabled:cursor-not-allowed",
+                "disabled:opacity-50",
+              )}
+            >
+              <X
+                aria-hidden="true"
+                className="size-4"
+              />
+            </button>
+          )}
+        </div>
+
+        {/* Scrollable Dialog Content */}
+
+        <div
+          className={cn(
+            "min-h-0 min-w-0 flex-1",
+            "overflow-y-auto overscroll-contain",
+            "px-5 py-5 sm:px-6",
+
+            contentClassName,
+          )}
+        >
+          {children}
+        </div>
+
+        {/* Dialog Footer */}
+
+        {footer != null && (
+          <div
+            className="
+              shrink-0 border-t border-border
+              bg-surface-secondary/40
+              px-5 py-4 sm:px-6
+            "
+          >
+            {footer}
+          </div>
+        )}
+      </div>
+    </dialog>,
+
+    document.body,
+  );
+}
+
+/* ==========================================
+   Dialog Actions
+========================================== */
+
+export interface DialogActionsProps
+  extends HTMLAttributes<HTMLDivElement> {
+  align?: "start" | "center" | "end" | "between";
+
+  stackedOnMobile?: boolean;
+}
+
+const ACTION_ALIGNMENT = {
+  start: "justify-start",
+
+  center: "justify-center",
+
+  end: "justify-end",
+
+  between: "justify-between",
+} as const;
+
+export function DialogActions({
+  children,
+
+  align = "end",
+
+  stackedOnMobile = true,
+
+  className,
+
+  ...props
+}: DialogActionsProps) {
+  return (
+    <div
+      {...props}
+      className={cn(
+        "flex w-full min-w-0 gap-3",
+
+        stackedOnMobile
+          ? [
+              "flex-col-reverse",
+              "sm:flex-row sm:items-center",
+              "[&>button]:w-full",
+              "sm:[&>button]:w-auto",
+            ]
+          : "flex-row flex-wrap items-center",
+
+        ACTION_ALIGNMENT[align],
+
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/* ==========================================
+   Confirmation Dialog Properties
+========================================== */
+
+export interface ConfirmDialogProps {
+  open: boolean;
+
+  onClose: () => void;
+
+  onConfirm: () => void;
+
+  title: string;
+
+  description: string;
+
+  confirmText?: string;
+
+  cancelText?: string;
+
+  loadingText?: string;
+
+  destructive?: boolean;
+
+  isLoading?: boolean;
+
+  error?: string;
+}
+
+/* ==========================================
+   Confirmation Dialog
+========================================== */
+
+export function ConfirmDialog({
+  open,
+  onClose,
+  onConfirm,
+
+  title,
+  description,
+
+  confirmText = "Confirm",
+  cancelText = "Cancel",
+  loadingText = "Please wait...",
+
+  destructive = false,
+
+  isLoading = false,
+
+  error,
+}: ConfirmDialogProps) {
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={title}
+      description={description}
+      size="sm"
+      showCloseButton={false}
+      closeOnBackdrop={false}
+      closeOnEscape={!isLoading}
+      isBusy={isLoading}
+      footer={
+        <DialogActions>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={isLoading}
+            autoFocus
+            onClick={onClose}
+          >
+            {cancelText}
+          </Button>
+
+          <Button
+            type="button"
+            variant={
+              destructive
+                ? "destructive"
+                : "primary"
+            }
+            isLoading={isLoading}
+            loadingText={loadingText}
+            onClick={onConfirm}
+          >
+            {confirmText}
+          </Button>
+        </DialogActions>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {destructive && (
+          <div
+            className="
+              flex items-start gap-3
+              rounded-control
+              border border-danger/20
+              bg-danger-soft p-3
+              text-danger
+            "
+          >
+            <AlertTriangle
+              aria-hidden="true"
+              className="mt-0.5 size-5 shrink-0"
+            />
+
+            <p className="text-sm leading-relaxed">
+              Please confirm that you want to
+              proceed with this action.
+            </p>
+          </div>
+        )}
+
+        {!destructive && !error && (
+          <p className="text-sm text-muted-foreground">
+            Select Confirm to continue or Cancel
+            to return.
+          </p>
+        )}
+
+        {error && (
+          <p
+            role="alert"
+            className="
+              rounded-control
+              border border-danger/20
+              bg-danger-soft p-3
+              text-sm leading-relaxed
+              text-danger
+            "
+          >
+            {error}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default Dialog;
+
+========== src/components/ui/Button.tsx ==========
+
+
+import { forwardRef } from "react";
+
+import type {
+  ButtonHTMLAttributes,
+  ReactNode,
+} from "react";
+
+import { LoaderCircle } from "lucide-react";
+
+import { cn } from "../../utils/cn";
+
+/* ==========================================
+   Button Types
+========================================== */
+
+export type ButtonVariant =
+  | "primary"
+  | "secondary"
+  | "outline"
+  | "ghost"
+  | "destructive"
+  | "link";
+
+export type ButtonSize =
+  | "sm"
+  | "md"
+  | "lg"
+  | "icon-sm"
+  | "icon"
+  | "icon-lg";
+
+/* ==========================================
+   Button Properties
+========================================== */
+
+export interface ButtonProps
+  extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+
+  size?: ButtonSize;
+
+  isLoading?: boolean;
+
+  loadingText?: string;
+
+  leftIcon?: ReactNode;
+
+  rightIcon?: ReactNode;
+
+  fullWidth?: boolean;
+}
+
+/* ==========================================
+   Shared Button Styles
+========================================== */
+
+const BASE_STYLES = [
+  "relative inline-flex min-w-0 shrink-0",
+  "items-center justify-center gap-2",
+  "whitespace-nowrap select-none",
+  "rounded-control font-medium",
+  "transition-smooth interactive-scale",
+
+  "focus-visible:outline-none",
+  "focus-visible:ring-2",
+  "focus-visible:ring-ring",
+  "focus-visible:ring-offset-2",
+  "focus-visible:ring-offset-background",
+
+  "disabled:cursor-not-allowed",
+  "disabled:opacity-50",
+
+  "[&_svg]:shrink-0",
+].join(" ");
+
+/* ==========================================
+   Button Variant Styles
+========================================== */
+
+const VARIANT_STYLES: Record<
+  ButtonVariant,
+  string
+> = {
+  primary: [
+    "border border-transparent",
+    "bg-primary text-primary-foreground",
+    "shadow-soft",
+    "enabled:hover:bg-primary-hover",
+  ].join(" "),
+
+  secondary: [
+    "border border-transparent",
+    "bg-surface-secondary text-foreground",
+    "enabled:hover:bg-surface-hover",
+  ].join(" "),
+
+  outline: [
+    "border border-input",
+    "bg-transparent text-foreground",
+    "enabled:hover:bg-surface-hover",
+  ].join(" "),
+
+  ghost: [
+    "border border-transparent",
+    "bg-transparent text-foreground",
+    "enabled:hover:bg-surface-hover",
+  ].join(" "),
+
+  destructive: [
+    "border border-transparent",
+    "bg-danger text-white",
+    "dark:text-[#101012]",
+    "shadow-soft",
+    "enabled:hover:brightness-90",
+  ].join(" "),
+
+  link: [
+    "border border-transparent",
+    "bg-transparent text-primary",
+    "underline-offset-4",
+    "enabled:hover:underline",
+  ].join(" "),
+};
+
+/* ==========================================
+   Button Size Styles
+========================================== */
+
+const SIZE_STYLES: Record<
+  ButtonSize,
+  string
+> = {
+  sm: [
+    "min-h-9 px-3 py-1.5 text-xs",
+    "[&_svg]:size-3.5",
+  ].join(" "),
+
+  md: [
+    "min-h-11 px-4 py-2 text-sm",
+    "[&_svg]:size-4",
+  ].join(" "),
+
+  lg: [
+    "min-h-12 px-6 py-3 text-base",
+    "[&_svg]:size-5",
+  ].join(" "),
+
+  "icon-sm": [
+    "size-9 p-0",
+    "[&_svg]:size-4",
+  ].join(" "),
+
+  icon: [
+    "size-11 p-0",
+    "[&_svg]:size-5",
+  ].join(" "),
+
+  "icon-lg": [
+    "size-12 p-0",
+    "[&_svg]:size-6",
+  ].join(" "),
+};
+
+/* ==========================================
+   Button Component
+========================================== */
+
+export const Button = forwardRef<
+  HTMLButtonElement,
+  ButtonProps
+>(function Button(
+  {
+    children,
+    className,
+    variant = "primary",
+    size = "md",
+    type = "button",
+    isLoading = false,
+    loadingText,
+    leftIcon,
+    rightIcon,
+    fullWidth = false,
+    disabled = false,
+    ...props
+  },
+  ref,
+) {
+  const isDisabled =
+    disabled || isLoading;
+
+  const isIconButton =
+    size === "icon-sm" ||
+    size === "icon" ||
+    size === "icon-lg";
+
+  return (
+    <button
+      {...props}
+      ref={ref}
+      type={type}
+      disabled={isDisabled}
+      aria-busy={isLoading || undefined}
+      className={cn(
+        BASE_STYLES,
+
+        VARIANT_STYLES[variant],
+
+        SIZE_STYLES[size],
+
+        fullWidth &&
+          !isIconButton &&
+          "w-full",
+
+        isLoading && "cursor-wait",
+
+        className,
+      )}
+    >
+      {/* Loading State */}
+
+      {isLoading ? (
+        <>
+          <LoaderCircle
+            aria-hidden="true"
+            className="
+              animate-spin
+              motion-reduce:animate-none
+            "
+          />
+
+          {isIconButton ? (
+            <span className="sr-only">
+              {loadingText ?? "Loading"}
+            </span>
+          ) : (
+            <span className="min-w-0">
+              {loadingText ?? children ?? "Loading"}
+            </span>
+          )}
+        </>
+      ) : (
+        <>
+          {/* Left Icon */}
+
+          {leftIcon && (
+            <span
+              aria-hidden="true"
+              className="
+                inline-flex shrink-0
+                items-center justify-center
+              "
+            >
+              {leftIcon}
+            </span>
+          )}
+
+          {/* Button Content */}
+
+          {children}
+
+          {/* Right Icon */}
+
+          {rightIcon && (
+            <span
+              aria-hidden="true"
+              className="
+                inline-flex shrink-0
+                items-center justify-center
+              "
+            >
+              {rightIcon}
+            </span>
+          )}
+        </>
+      )}
+    </button>
+  );
+});
+
+/* ==========================================
+   Icon Button Properties
+========================================== */
+
+export interface IconButtonProps
+  extends Omit<
+    ButtonProps,
+    | "children"
+    | "leftIcon"
+    | "rightIcon"
+    | "fullWidth"
+    | "size"
+    | "aria-label"
+  > {
+  icon: ReactNode;
+
+  label: string;
+
+  size?: "icon-sm" | "icon" | "icon-lg";
+}
+
+/* ==========================================
+   Accessible Icon Button
+========================================== */
+
+export const IconButton = forwardRef<
+  HTMLButtonElement,
+  IconButtonProps
+>(function IconButton(
+  {
+    icon,
+    label,
+    size = "icon",
+    variant = "ghost",
+    title,
+    ...props
+  },
+  ref,
+) {
+  return (
+    <Button
+      {...props}
+      ref={ref}
+      size={size}
+      variant={variant}
+      aria-label={label}
+      title={title ?? label}
+    >
+      <span
+        aria-hidden="true"
+        className="
+          inline-flex items-center
+          justify-center
+        "
+      >
+        {icon}
+      </span>
+    </Button>
+  );
+});
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default Button;
+
+========== src/components/ui/Badge.tsx ==========
+
+
+import type {
+  HTMLAttributes,
+  ReactNode,
+} from "react";
+
+import {
+  Clock,
+  CalendarCheck,
+  PlayCircle,
+  CheckCircle2,
+  XCircle,
+  Ban,
+  TimerOff,
+  GraduationCap,
+  BookOpen,
+} from "lucide-react";
+
+import { cn } from "../../utils/cn";
+
+/* ==========================================
+   Badge Types
+========================================== */
+
+export type BadgeVariant =
+  | "default"
+  | "primary"
+  | "secondary"
+  | "success"
+  | "warning"
+  | "danger"
+  | "info";
+
+export type BadgeSize =
+  | "sm"
+  | "md"
+  | "lg";
+
+export type BadgeAppearance =
+  | "soft"
+  | "solid"
+  | "outline";
+
+/* ==========================================
+   Badge Properties
+========================================== */
+
+export interface BadgeProps
+  extends HTMLAttributes<HTMLSpanElement> {
+  variant?: BadgeVariant;
+
+  size?: BadgeSize;
+
+  appearance?: BadgeAppearance;
+
+  icon?: ReactNode;
+
+  dot?: boolean;
+
+  pulse?: boolean;
+
+  rounded?: boolean;
+}
+
+/* ==========================================
+   Badge Size Styles
+========================================== */
+
+const SIZE_STYLES: Record<
+  BadgeSize,
+  string
+> = {
+  sm: [
+    "min-h-5 px-2 py-0.5",
+    "text-[10px] gap-1",
+    "[&_svg]:size-3",
+  ].join(" "),
+
+  md: [
+    "min-h-6 px-2.5 py-1",
+    "text-xs gap-1.5",
+    "[&_svg]:size-3.5",
+  ].join(" "),
+
+  lg: [
+    "min-h-7 px-3 py-1",
+    "text-sm gap-1.5",
+    "[&_svg]:size-4",
+  ].join(" "),
+};
+
+/* ==========================================
+   Soft Badge Styles
+========================================== */
+
+const SOFT_STYLES: Record<
+  BadgeVariant,
+  string
+> = {
+  default: [
+    "border-transparent",
+    "bg-surface-secondary",
+    "text-foreground",
+  ].join(" "),
+
+  primary: [
+    "border-transparent",
+    "bg-primary-soft text-primary",
+  ].join(" "),
+
+  secondary: [
+    "border-transparent",
+    "bg-surface-secondary",
+    "text-muted-foreground",
+  ].join(" "),
+
+  success: [
+    "border-transparent",
+    "bg-success-soft text-success",
+  ].join(" "),
+
+  warning: [
+    "border-transparent",
+    "bg-warning-soft text-warning",
+  ].join(" "),
+
+  danger: [
+    "border-transparent",
+    "bg-danger-soft text-danger",
+  ].join(" "),
+
+  info: [
+    "border-transparent",
+    "bg-info-soft text-info",
+  ].join(" "),
+};
+
+/* ==========================================
+   Solid Badge Styles
+========================================== */
+
+const SOLID_STYLES: Record<
+  BadgeVariant,
+  string
+> = {
+  default: [
+    "border-transparent",
+    "bg-foreground text-background",
+  ].join(" "),
+
+  primary: [
+    "border-transparent",
+    "bg-primary text-primary-foreground",
+  ].join(" "),
+
+  secondary: [
+    "border-transparent",
+    "bg-muted-foreground text-background",
+  ].join(" "),
+
+  success: [
+    "border-transparent",
+    "bg-success text-white",
+    "dark:text-[#101012]",
+  ].join(" "),
+
+  warning: [
+    "border-transparent",
+    "bg-warning text-white",
+    "dark:text-[#101012]",
+  ].join(" "),
+
+  danger: [
+    "border-transparent",
+    "bg-danger text-white",
+    "dark:text-[#101012]",
+  ].join(" "),
+
+  info: [
+    "border-transparent",
+    "bg-info text-white",
+    "dark:text-[#101012]",
+  ].join(" "),
+};
+
+/* ==========================================
+   Outline Badge Styles
+========================================== */
+
+const OUTLINE_STYLES: Record<
+  BadgeVariant,
+  string
+> = {
+  default: [
+    "border-border",
+    "bg-transparent text-foreground",
+  ].join(" "),
+
+  primary: [
+    "border-primary/40",
+    "bg-transparent text-primary",
+  ].join(" "),
+
+  secondary: [
+    "border-border",
+    "bg-transparent text-muted-foreground",
+  ].join(" "),
+
+  success: [
+    "border-success/40",
+    "bg-transparent text-success",
+  ].join(" "),
+
+  warning: [
+    "border-warning/40",
+    "bg-transparent text-warning",
+  ].join(" "),
+
+  danger: [
+    "border-danger/40",
+    "bg-transparent text-danger",
+  ].join(" "),
+
+  info: [
+    "border-info/40",
+    "bg-transparent text-info",
+  ].join(" "),
+};
+
+/* ==========================================
+   Badge Appearance Configuration
+========================================== */
+
+const APPEARANCE_STYLES = {
+  soft: SOFT_STYLES,
+
+  solid: SOLID_STYLES,
+
+  outline: OUTLINE_STYLES,
+} as const;
+
+/* ==========================================
+   Badge Component
+========================================== */
+
+export function Badge({
+  children,
+  variant = "default",
+  size = "md",
+  appearance = "soft",
+
+  icon,
+  dot = false,
+  pulse = false,
+  rounded = true,
+
+  className,
+  ...props
+}: BadgeProps) {
+  return (
+    <span
+      {...props}
+      className={cn(
+        "inline-flex w-fit max-w-full",
+        "shrink-0 items-center justify-center",
+        "whitespace-nowrap border",
+        "font-medium leading-none",
+        "transition-smooth",
+
+        rounded
+          ? "rounded-full"
+          : "rounded-md",
+
+        SIZE_STYLES[size],
+
+        APPEARANCE_STYLES[appearance][variant],
+
+        className,
+      )}
+    >
+      {/* Status Dot */}
+
+      {dot && (
+        <span
+          aria-hidden="true"
+          className="
+            relative inline-flex size-2
+            shrink-0
+          "
+        >
+          {pulse && (
+            <span
+              className="
+                absolute inset-0
+                animate-ping rounded-full
+                bg-current opacity-60
+                motion-reduce:animate-none
+              "
+            />
+          )}
+
+          <span
+            className="
+              relative size-2
+              rounded-full bg-current
+            "
+          />
+        </span>
+      )}
+
+      {/* Badge Icon */}
+
+      {icon != null && (
+        <span
+          aria-hidden="true"
+          className="
+            inline-flex shrink-0
+            items-center justify-center
+          "
+        >
+          {icon}
+        </span>
+      )}
+
+      {/* Badge Content */}
+
+      {children}
+    </span>
+  );
+}
+
+/* ==========================================
+   Session Status Types
+
+   Matches backend session status values.
+========================================== */
+
+export type SessionBadgeStatus =
+  | "pending"
+  | "confirmed"
+  | "in_progress"
+  | "completed"
+  | "rejected"
+  | "cancelled"
+  | "expired";
+
+/* ==========================================
+   Session Status Configuration
+========================================== */
+
+const SESSION_STATUS_CONFIG = {
+  pending: {
+    label: "Pending",
+    variant: "warning",
+    icon: Clock,
+  },
+
+  confirmed: {
+    label: "Confirmed",
+    variant: "primary",
+    icon: CalendarCheck,
+  },
+
+  in_progress: {
+    label: "In Progress",
+    variant: "success",
+    icon: PlayCircle,
+  },
+
+  completed: {
+    label: "Completed",
+    variant: "success",
+    icon: CheckCircle2,
+  },
+
+  rejected: {
+    label: "Rejected",
+    variant: "danger",
+    icon: XCircle,
+  },
+
+  cancelled: {
+    label: "Cancelled",
+    variant: "danger",
+    icon: Ban,
+  },
+
+  expired: {
+    label: "Expired",
+    variant: "secondary",
+    icon: TimerOff,
+  },
+} as const;
+
+/* ==========================================
+   Session Status Validation
+========================================== */
+
+export function isSessionBadgeStatus(
+  value: unknown,
+): value is SessionBadgeStatus {
+  return (
+    typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(
+      SESSION_STATUS_CONFIG,
+      value,
+    )
+  );
+}
+
+/* ==========================================
+   Session Status Badge Properties
+========================================== */
+
+export interface SessionStatusBadgeProps
+  extends Omit<
+    BadgeProps,
+    | "children"
+    | "variant"
+    | "icon"
+    | "dot"
+    | "pulse"
+  > {
+  status: string;
+
+  showIcon?: boolean;
+
+  animate?: boolean;
+}
+
+/* ==========================================
+   Session Status Badge Component
+========================================== */
+
+export function SessionStatusBadge({
+  status,
+  showIcon = true,
+  animate = false,
+  ...props
+}: SessionStatusBadgeProps) {
+  /* Unknown Backend Status Fallback */
+
+  if (!isSessionBadgeStatus(status)) {
+    return (
+      <Badge
+        {...props}
+        variant="secondary"
+      >
+        Unknown status
+      </Badge>
+    );
+  }
+
+  const config =
+    SESSION_STATUS_CONFIG[status];
+
+  const Icon = config.icon;
+
+  const isLive =
+    status === "in_progress";
+
+  return (
+    <Badge
+      {...props}
+      variant={config.variant}
+      icon={
+        showIcon && !(isLive && animate)
+          ? <Icon />
+          : undefined
+      }
+      dot={isLive && animate}
+      pulse={isLive && animate}
+    >
+      {config.label}
+    </Badge>
+  );
+}
+
+/* ==========================================
+   User Role Badge Properties
+========================================== */
+
+export interface UserRoleBadgeProps
+  extends Omit<
+    BadgeProps,
+    "children" | "variant" | "icon"
+  > {
+  role: string;
+
+  showIcon?: boolean;
+}
+
+/* ==========================================
+   User Role Badge Component
+========================================== */
+
+export function UserRoleBadge({
+  role,
+  showIcon = true,
+  ...props
+}: UserRoleBadgeProps) {
+  if (role === "mentor") {
+    return (
+      <Badge
+        {...props}
+        variant="primary"
+        icon={
+          showIcon
+            ? <GraduationCap />
+            : undefined
+        }
+      >
+        Mentor
+      </Badge>
+    );
+  }
+
+  if (role === "student") {
+    return (
+      <Badge
+        {...props}
+        variant="info"
+        icon={
+          showIcon
+            ? <BookOpen />
+            : undefined
+        }
+      >
+        Student
+      </Badge>
+    );
+  }
+
+  return (
+    <Badge
+      {...props}
+      variant="secondary"
+    >
+      Unknown role
+    </Badge>
+  );
+}
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default Badge;
+
+========== src/components/ui/Select.tsx ==========
+
+
+import {
+  forwardRef,
+  useId,
+} from "react";
+
+import type {
+  SelectHTMLAttributes,
+  ReactNode,
+} from "react";
+
+import {
+  ChevronDown,
+  AlertCircle,
+} from "lucide-react";
+
+import { cn } from "../../utils/cn";
+
+/* ==========================================
+   Select Types
+========================================== */
+
+export type SelectSize =
+  | "sm"
+  | "md"
+  | "lg";
+
+export interface SelectOption {
+  value: string;
+
+  label: string;
+
+  disabled?: boolean;
+}
+
+export interface SelectOptionGroup {
+  label: string;
+
+  options: readonly SelectOption[];
+
+  disabled?: boolean;
+}
+
+/* ==========================================
+   Select Properties
+========================================== */
+
+export interface SelectProps
+  extends Omit<
+    SelectHTMLAttributes<HTMLSelectElement>,
+    "size" | "multiple"
+  > {
+  label?: string;
+
+  description?: string;
+
+  error?: string;
+
+  placeholder?: string;
+
+  options?: readonly SelectOption[];
+
+  groups?: readonly SelectOptionGroup[];
+
+  size?: SelectSize;
+
+  leftIcon?: ReactNode;
+
+  containerClassName?: string;
+
+  labelClassName?: string;
+}
+
+/* ==========================================
+   Select Size Styles
+========================================== */
+
+const SIZE_STYLES: Record<
+  SelectSize,
+  string
+> = {
+  sm: "min-h-9 px-3 py-1.5 text-sm",
+
+  md: "min-h-11 px-3.5 py-2.5 text-sm",
+
+  lg: "min-h-12 px-4 py-3 text-base",
+};
+
+/* ==========================================
+   Shared Select Styles
+========================================== */
+
+const BASE_STYLES = [
+  "block w-full min-w-0",
+  "appearance-none",
+  "rounded-control border border-input",
+
+  "bg-surface text-foreground",
+
+  "cursor-pointer transition-smooth",
+
+  "focus:border-primary",
+  "focus:outline-none",
+  "focus:ring-2",
+  "focus:ring-primary/20",
+
+  "disabled:cursor-not-allowed",
+  "disabled:bg-muted",
+  "disabled:opacity-60",
+
+  "max-sm:text-base",
+
+  "[&>option]:bg-surface",
+  "[&>option]:text-foreground",
+].join(" ");
+
+/* ==========================================
+   Select Component
+========================================== */
+
+export const Select = forwardRef<
+  HTMLSelectElement,
+  SelectProps
+>(function Select(
+  {
+    id,
+    label,
+    description,
+    error,
+
+    placeholder,
+    options = [],
+    groups = [],
+
+    size = "md",
+    leftIcon,
+
+    children,
+
+    value,
+    defaultValue,
+
+    required = false,
+    disabled = false,
+
+    className,
+    containerClassName,
+    labelClassName,
+
+    "aria-describedby": externalDescription,
+    "aria-invalid": externalInvalid,
+
+    ...props
+  },
+  ref,
+) {
+  const generatedId = useId();
+
+  const selectId = id ?? generatedId;
+
+  const descriptionId =
+    `${selectId}-description`;
+
+  const errorId =
+    `${selectId}-error`;
+
+  /* ==========================================
+     Validation State
+  ========================================== */
+
+  const hasError =
+    Boolean(error) ||
+    externalInvalid === true ||
+    externalInvalid === "true" ||
+    externalInvalid === "grammar" ||
+    externalInvalid === "spelling";
+
+  const describedBy = [
+    externalDescription,
+
+    description
+      ? descriptionId
+      : undefined,
+
+    error
+      ? errorId
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ") || undefined;
+
+  const isControlled = value !== undefined;
+
+  /* ==========================================
+     Render Select
+  ========================================== */
+
+  return (
+    <div
+      className={cn(
+        "flex w-full min-w-0 flex-col gap-1.5",
+        containerClassName,
+      )}
+    >
+      {/* Select Label */}
+
+      {label && (
+        <label
+          htmlFor={selectId}
+          className={cn(
+            "text-sm font-medium text-foreground",
+
+            disabled && "opacity-60",
+
+            labelClassName,
+          )}
+        >
+          {label}
+
+          {required && (
+            <span
+              aria-hidden="true"
+              className="ml-1 text-danger"
+            >
+              *
+            </span>
+          )}
+        </label>
+      )}
+
+      {/* Select Wrapper */}
+
+      <div className="relative w-full min-w-0">
+
+        {/* Left Icon */}
+
+        {leftIcon && (
+          <div
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none",
+              "absolute inset-y-0 left-3.5",
+              "flex items-center",
+              "[&_svg]:size-4",
+
+              hasError
+                ? "text-danger"
+                : "text-muted-foreground",
+
+              disabled && "opacity-60",
+            )}
+          >
+            {leftIcon}
+          </div>
+        )}
+
+        {/* Native Select Element */}
+
+        <select
+          {...props}
+          ref={ref}
+          id={selectId}
+          value={value}
+          defaultValue={
+            isControlled
+              ? undefined
+              : defaultValue ??
+                (placeholder ? "" : undefined)
+          }
+          required={required}
+          disabled={disabled}
+          aria-invalid={
+            error
+              ? true
+              : externalInvalid
+          }
+          aria-describedby={describedBy}
+          className={cn(
+            BASE_STYLES,
+
+            SIZE_STYLES[size],
+
+            "pr-10",
+
+            leftIcon && "pl-10",
+
+            hasError && [
+              "border-danger",
+              "focus:border-danger",
+              "focus:ring-danger/20",
+            ],
+
+            className,
+          )}
+        >
+          {/* Placeholder Option */}
+
+          {placeholder && (
+            <option
+              value=""
+              disabled={required}
+            >
+              {placeholder}
+            </option>
+          )}
+
+          {/* Standard Options */}
+
+          {options.map((option) => (
+            <option
+              key={option.value}
+              value={option.value}
+              disabled={option.disabled}
+            >
+              {option.label}
+            </option>
+          ))}
+
+          {/* Grouped Options */}
+
+          {groups.map((group) => (
+            <optgroup
+              key={group.label}
+              label={group.label}
+              disabled={group.disabled}
+            >
+              {group.options.map((option) => (
+                <option
+                  key={option.value}
+                  value={option.value}
+                  disabled={option.disabled}
+                >
+                  {option.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+
+          {/* Custom Native Options */}
+
+          {children}
+        </select>
+
+        {/* Dropdown Indicator */}
+
+        <div
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none",
+            "absolute inset-y-0 right-3.5",
+            "flex items-center",
+
+            hasError
+              ? "text-danger"
+              : "text-muted-foreground",
+
+            disabled && "opacity-60",
+          )}
+        >
+          <ChevronDown className="size-4" />
+        </div>
+      </div>
+
+      {/* Select Description */}
+
+      {description && (
+        <p
+          id={descriptionId}
+          className="
+            text-xs leading-relaxed
+            text-muted-foreground
+          "
+        >
+          {description}
+        </p>
+      )}
+
+      {/* Validation Error */}
+
+      {error && (
+        <p
+          id={errorId}
+          role="alert"
+          className="
+            flex items-start gap-1.5
+            text-xs leading-relaxed
+            text-danger
+          "
+        >
+          <AlertCircle
+            aria-hidden="true"
+            className="mt-0.5 size-3.5 shrink-0"
+          />
+
+          <span className="min-w-0 break-words">
+            {error}
+          </span>
+        </p>
+      )}
+    </div>
+  );
+});
+
+/* ==========================================
+   Default Export
+========================================== */
+
+export default Select;
+
+========== src/hooks/useCodeSnapshots.ts ==========
+
+import { useCallback, useEffect, useState } from "react";
+
+import { getCodeSnapshots } from "../api/collaboration";
+import type {
+  CodeSnapshotListResponse,
+  DocumentSnapshotType,
+} from "../types/collaboration";
+
+export interface UseCodeSnapshotsOptions {
+  sessionId: string;
+  documentId: string;
+  enabled: boolean;
+  canViewSnapshots: boolean;
+  pageSize?: number;
+}
+
+const EMPTY_SNAPSHOTS: CodeSnapshotListResponse["items"] = [];
+
+interface SnapshotRequestState {
+  key: string;
+  data: CodeSnapshotListResponse | null;
+  error: string | null;
+  isLoading: boolean;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error && error.message
+    ? error.message
+    : "Unable to load document snapshots.";
+}
+
+export function useCodeSnapshots({
+  sessionId,
+  documentId,
+  enabled,
+  canViewSnapshots,
+  pageSize = 20,
+}: UseCodeSnapshotsOptions) {
+  const normalizedPageSize = Number.isSafeInteger(pageSize)
+    ? Math.min(100, Math.max(1, pageSize))
+    : 20;
+
+  const scope = JSON.stringify([sessionId, documentId, normalizedPageSize]);
+  const [query, setQuery] = useState<{
+    scope: string;
+    page: number;
+    snapshotType: DocumentSnapshotType | null;
+  }>({ scope, page: 1, snapshotType: null });
+  const page = query.scope === scope ? query.page : 1;
+  const snapshotType = query.scope === scope ? query.snapshotType : null;
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [request, setRequest] = useState<SnapshotRequestState | null>(null);
+
+  const canLoad = Boolean(enabled && canViewSnapshots && sessionId && documentId);
+  const key = JSON.stringify([scope, page, snapshotType, refreshVersion, canLoad]);
+  const current = canLoad && request?.key === key ? request : null;
+  const data = current?.data ?? null;
+  const totalPages = data?.total_pages ?? 0;
+
+  useEffect(() => {
+    if (!canLoad) {
+      setRequest(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    setRequest({ key, data: null, error: null, isLoading: true });
+
+    async function loadSnapshots(): Promise<void> {
+      try {
+        const response = await getCodeSnapshots(
+          sessionId,
+          { page, page_size: normalizedPageSize, snapshot_type: snapshotType },
+          { signal: controller.signal },
+        );
+
+        if (!active || controller.signal.aborted) return;
+
+        if (response.document_id !== documentId) {
+          throw new Error("Snapshot history document mismatch.");
+        }
+
+        if (
+          !Number.isSafeInteger(response.total) || response.total < 0 ||
+          !Number.isSafeInteger(response.total_pages) || response.total_pages < 0 ||
+          !Number.isSafeInteger(response.page) || response.page < 1 ||
+          response.page_size !== normalizedPageSize ||
+          response.items.length > normalizedPageSize
+        ) {
+          throw new Error("Invalid snapshot pagination response.");
+        }
+
+        const lastPage = Math.max(1, response.total_pages);
+        if (page > lastPage) {
+          setQuery({ scope, page: lastPage, snapshotType });
+          return;
+        }
+
+        if (response.page !== page) {
+          throw new Error("Unexpected snapshot page received.");
+        }
+
+        setRequest({ key, data: response, error: null, isLoading: false });
+      } catch (error) {
+        if (!active || controller.signal.aborted) return;
+        setRequest({ key, data: null, error: getErrorMessage(error), isLoading: false });
+      }
+    }
+
+    void loadSnapshots();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [canLoad, key, scope, sessionId, documentId, page, normalizedPageSize, snapshotType]);
+
+  const setPage = useCallback((nextPage: number) => {
+    if (!canLoad || !Number.isSafeInteger(nextPage) || nextPage < 1) return;
+    if (nextPage > Math.max(1, totalPages)) return;
+    setQuery({ scope, page: nextPage, snapshotType });
+  }, [canLoad, scope, snapshotType, totalPages]);
+
+  const setSnapshotType = useCallback((nextType: DocumentSnapshotType | null) => {
+    setQuery({ scope, page: 1, snapshotType: nextType });
+  }, [scope]);
+
+  const refresh = useCallback(() => {
+    if (canLoad) setRefreshVersion((value) => value + 1);
+  }, [canLoad]);
+
+  return {
+    snapshots: data?.items ?? EMPTY_SNAPSHOTS,
+    total: data?.total ?? 0,
+    page,
+    pageSize: normalizedPageSize,
+    totalPages,
+    snapshotType,
+    isLoading: canLoad && (current === null || current.isLoading),
+    error: current?.error ?? null,
+    canLoad,
+    hasPreviousPage: canLoad && data !== null && page > 1,
+    hasNextPage: canLoad && data !== null && page < totalPages,
+    setPage,
+    setSnapshotType,
+    refresh,
+  };
+}
+
+export default useCodeSnapshots;
+
+========== src/types/collaboration.ts ==========
+
+/* ==========================================
+   Collaboration Shared Types
+========================================== */
+
+export type CollaborationUpdateFormat = "yjs-v1";
+
+export type EditorLanguage = "python" | "javascript";
+
+export type DocumentStatus =
+  | "active"
+  | "locked"
+  | "archived";
+
+export type DocumentSyncStatus =
+  | "idle"
+  | "syncing"
+  | "synced"
+  | "out_of_sync"
+  | "failed";
+
+export type DocumentSaveStatus =
+  | "saved"
+  | "unsaved"
+  | "saving"
+  | "failed";
+
+export type DocumentSnapshotType =
+  | "initial"
+  | "automatic"
+  | "manual"
+  | "recovery"
+  | "final";
+
+export type DocumentUpdateSource =
+  | "client"
+  | "server"
+  | "recovery";
+
+export type CollaborationParticipantRole =
+  | "mentor"
+  | "student";
+
+/* ==========================================
+   Collaboration Configuration
+========================================== */
+
+export const COLLABORATION_CONFIG = Object.freeze({
+  PROTOCOL_VERSION: "1.0",
+
+  DOCUMENT_VERSION: 1,
+
+  CRDT_ENGINE: "yjs",
+
+  UPDATE_FORMAT: "yjs-v1" as const,
+
+  DOCUMENT_ROOT: "code",
+
+  MAX_DOCUMENTS_PER_SESSION: 1,
+
+  MAX_PARTICIPANTS: 2,
+
+  MAX_FILE_NAME_LENGTH: 100,
+
+  MAX_DOCUMENT_CHARACTERS: 100_000,
+
+  MAX_DOCUMENT_LINES: 10_000,
+
+  MAX_DOCUMENT_BYTES: 128 * 1024,
+
+  MAX_UPDATE_BYTES: 128 * 1024,
+
+  MAX_STATE_BYTES: 2 * 1024 * 1024,
+
+  MAX_STATE_VECTOR_BYTES: 16 * 1024,
+
+  MAX_WEBSOCKET_MESSAGE_BYTES: 256 * 1024,
+
+  MAX_UPDATES_PER_SECOND: 30,
+
+  MAX_UPDATES_PER_MINUTE: 900,
+
+  MAX_PENDING_UPDATES: 500,
+
+  MAX_PENDING_UPDATE_BYTES: 8 * 1024 * 1024,
+
+  AUTO_SAVE_ENABLED: true,
+
+  AUTO_SAVE_INTERVAL_MS: 5_000,
+
+  SAVE_DEBOUNCE_MS: 1_000,
+
+  SAVE_TIMEOUT_MS: 10_000,
+
+  SAVE_RETRY_INTERVAL_MS: 2_000,
+
+  MAX_SAVE_RETRIES: 3,
+
+  SNAPSHOT_INTERVAL_MS: 60_000,
+
+  SNAPSHOT_UPDATE_THRESHOLD: 100,
+
+  SNAPSHOT_RETENTION_COUNT: 10,
+
+  CURSOR_UPDATE_INTERVAL_MS: 100,
+
+  MAX_CURSOR_UPDATES_PER_SECOND: 10,
+
+  MAX_CURSOR_LINE: 10_000,
+
+  MAX_CURSOR_COLUMN: 100_001,
+
+  MAX_AWARENESS_BYTES: 4 * 1024,
+
+  AWARENESS_TIMEOUT_MS: 30_000,
+
+  AWARENESS_REFRESH_INTERVAL_MS: 10_000,
+
+  RAW_AWARENESS_ENABLED: false,
+});
+
+/* ==========================================
+   Supported Programming Languages
+========================================== */
+
+export const SUPPORTED_EDITOR_LANGUAGES = [
+  "python",
+  "javascript",
+] as const;
+
+export const EDITOR_LANGUAGE_CONFIG = Object.freeze({
+  python: {
+    label: "Python",
+    monacoLanguage: "python",
+    fileName: "main.py",
+    extension: ".py",
+  },
+
+  javascript: {
+    label: "JavaScript",
+    monacoLanguage: "javascript",
+    fileName: "main.js",
+    extension: ".js",
+  },
+});
+
+/* ==========================================
+   Participant Colors
+========================================== */
+
+export const PARTICIPANT_CURSOR_COLORS = Object.freeze({
+  mentor: "#8B5CF6",
+
+  student: "#14B8A6",
+});
+
+/* ==========================================
+   Document Permissions
+========================================== */
+
+export interface CodeDocumentPermissions {
+  can_view: boolean;
+
+  can_edit: boolean;
+
+  can_sync: boolean;
+
+  can_save: boolean;
+
+  can_download: boolean;
+
+  can_view_snapshots: boolean;
+}
+
+/* ==========================================
+   Code Document Response
+========================================== */
+
+export interface CodeDocumentResponse {
+  id: string;
+
+  session_id: string;
+
+  file_name: string;
+
+  programming_language: EditorLanguage;
+
+  status: DocumentStatus;
+
+  content: string;
+
+  version: number;
+
+  revision: number;
+
+  last_update_sequence: number;
+
+  snapshot_sequence: number;
+
+  update_format: CollaborationUpdateFormat;
+
+  created_by?: string | null;
+
+  last_edited_by?: string | null;
+
+  created_at: string;
+
+  updated_at: string;
+
+  last_saved_at?: string | null;
+
+  last_snapshot_at?: string | null;
+
+  locked_at?: string | null;
+
+  archived_at?: string | null;
+
+  character_count: number;
+
+  line_count: number;
+
+  content_size_bytes: number;
+
+  is_editable: boolean;
+}
+
+/* ==========================================
+   Document Detail Response
+========================================== */
+
+export interface CodeDocumentDetailResponse {
+  document: CodeDocumentResponse;
+
+  permissions: CodeDocumentPermissions;
+
+  sync_status: DocumentSyncStatus;
+
+  save_status: DocumentSaveStatus;
+
+  server_time: string;
+}
+
+/* ==========================================
+   CRDT Update Request
+========================================== */
+
+export interface CodeUpdateRequest {
+  document_id: string;
+
+  client_update_id: string;
+
+  update: string;
+
+  update_format: CollaborationUpdateFormat;
+
+  base_revision: number;
+}
+
+/* ==========================================
+   CRDT Update Response
+========================================== */
+
+export interface CodeUpdateResponse {
+  document_id: string;
+
+  session_id: string;
+
+  client_update_id: string;
+
+  actor_id?: string | null;
+
+  sequence: number;
+
+  revision: number;
+
+  update: string;
+
+  update_format: CollaborationUpdateFormat;
+
+  source: DocumentUpdateSource;
+
+  checksum: string;
+
+  created_at: string;
+}
+
+/* ==========================================
+   Update Acknowledgement
+========================================== */
+
+export interface CodeUpdateAcknowledgement {
+  document_id: string;
+
+  client_update_id: string;
+
+  sequence: number;
+
+  revision: number;
+
+  accepted: true;
+
+  duplicate: boolean;
+
+  persisted: true;
+
+  saved_at: string;
+}
+
+/* ==========================================
+   Document Synchronization Request
+========================================== */
+
+export interface CodeSyncRequest {
+  document_id?: string | null;
+
+  state_vector?: string | null;
+
+  last_known_sequence: number;
+
+  last_known_revision: number;
+
+  update_format: CollaborationUpdateFormat;
+}
+
+/* ==========================================
+   Document Synchronization Response
+========================================== */
+
+export interface CodeSyncResponse {
+  sync_id: string;
+
+  document_id: string;
+
+  session_id: string;
+
+  programming_language: EditorLanguage;
+
+  file_name: string;
+
+  version: number;
+
+  revision: number;
+
+  sequence: number;
+
+  update_format: CollaborationUpdateFormat;
+
+  state_vector: string;
+
+  full_sync: boolean;
+
+  total_chunks: number;
+
+  total_size_bytes: number;
+
+  checksum: string;
+
+  server_time: string;
+}
+
+/* ==========================================
+   Synchronization Chunk
+========================================== */
+
+export interface CodeSyncChunk {
+  sync_id: string;
+
+  document_id: string;
+
+  chunk_index: number;
+
+  total_chunks: number;
+
+  data: string;
+}
+
+/* ==========================================
+   Synchronization Configuration
+========================================== */
+
+const MAX_CHUNK_BYTES = 64 * 1024;
+
+export const CODE_SYNC_CONFIG = Object.freeze({
+  MAX_CHUNK_BYTES,
+
+  MAX_CHUNKS: Math.ceil(
+    COLLABORATION_CONFIG.MAX_STATE_BYTES /
+      MAX_CHUNK_BYTES,
+  ),
+
+  TIMEOUT_MS: 10_000,
+
+  RETRY_INTERVAL_MS: 2_000,
+
+  MAX_RETRIES: 3,
+
+  ACK_TIMEOUT_MS: 10_000,
+});
+
+/* ==========================================
+   Synchronization Buffer
+========================================== */
+
+export interface CodeSyncBuffer {
+  requestId: string;
+
+  metadata: CodeSyncResponse;
+
+  chunks: Map<number, Uint8Array>;
+
+  receivedBytes: number;
+
+  startedAt: number;
+}
+
+/* ==========================================
+   Cursor Position
+========================================== */
+
+export interface CursorPosition {
+  line_number: number;
+
+  column: number;
+}
+
+/* ==========================================
+   Cursor Selection
+========================================== */
+
+export interface CursorSelection {
+  anchor: CursorPosition;
+
+  head: CursorPosition;
+}
+
+/* ==========================================
+   Cursor Update Request
+========================================== */
+
+export interface CodeCursorUpdateRequest {
+  document_id: string;
+
+  position?: CursorPosition | null;
+
+  selection?: CursorSelection | null;
+
+  revision: number;
+
+  is_active: boolean;
+}
+
+/* ==========================================
+   Cursor Update Response
+========================================== */
+
+export interface CodeCursorUpdateResponse
+  extends CodeCursorUpdateRequest {
+  user_id: string;
+
+  full_name: string;
+
+  role: CollaborationParticipantRole;
+
+  color: string;
+
+  updated_at: string;
+}
+
+/* ==========================================
+   Collaboration Participant
+========================================== */
+
+export interface CollaborationParticipant {
+  user_id: string;
+
+  full_name: string;
+
+  role: CollaborationParticipantRole;
+
+  avatar_url?: string | null;
+
+  color: string;
+
+  is_online: boolean;
+
+  cursor?: CursorPosition | null;
+
+  selection?: CursorSelection | null;
+
+  last_active_at?: string | null;
+}
+
+/* ==========================================
+   Collaboration Presence
+========================================== */
+
+export interface CollaborationPresenceResponse {
+  document_id: string;
+
+  session_id: string;
+
+  participants: CollaborationParticipant[];
+
+  online_count: number;
+
+  server_time: string;
+}
+
+/* ==========================================
+   Document Save Request
+========================================== */
+
+export interface CodeDocumentSaveRequest {
+  expected_revision?: number | null;
+
+  create_snapshot?: boolean;
+}
+
+/* ==========================================
+   Document Save Response
+========================================== */
+
+export interface CodeDocumentSaveResponse {
+  document_id: string;
+
+  session_id: string;
+
+  revision: number;
+
+  sequence: number;
+
+  save_status: DocumentSaveStatus;
+
+  saved_at?: string | null;
+
+  snapshot_id?: string | null;
+
+  message: string;
+}
+
+/* ==========================================
+   Document Snapshot Response
+========================================== */
+
+export interface CodeSnapshotResponse {
+  id: string;
+
+  document_id: string;
+
+  snapshot_type: DocumentSnapshotType;
+
+  version: number;
+
+  revision: number;
+
+  sequence: number;
+
+  update_format: CollaborationUpdateFormat;
+
+  checksum: string;
+
+  created_by?: string | null;
+
+  created_at: string;
+
+  character_count: number;
+
+  line_count: number;
+
+  content_size_bytes: number;
+
+  crdt_state_size_bytes: number;
+
+  state_vector_size_bytes: number;
+}
+
+/* ==========================================
+   Snapshot Detail Response
+========================================== */
+
+export interface CodeSnapshotDetailResponse
+  extends CodeSnapshotResponse {
+  content: string;
+}
+
+/* ==========================================
+   Snapshot Query Parameters
+========================================== */
+
+export interface CodeSnapshotQueryParams {
+  page?: number;
+
+  page_size?: number;
+
+  snapshot_type?: DocumentSnapshotType | null;
+}
+
+/* ==========================================
+   Snapshot List Response
+========================================== */
+
+export interface CodeSnapshotListResponse {
+  document_id: string;
+
+  items: CodeSnapshotResponse[];
+
+  total: number;
+
+  page: number;
+
+  page_size: number;
+
+  total_pages: number;
+}
+
+/* ==========================================
+   Code Download Response
+========================================== */
+
+export interface CodeDownloadResponse {
+  document_id: string;
+
+  file_name: string;
+
+  programming_language: EditorLanguage;
+
+  content: string;
+
+  revision: number;
+
+  downloaded_at: string;
+}
+
+/* ==========================================
+   Document Status Response
+========================================== */
+
+export interface CodeDocumentStatusResponse {
+  document_id: string;
+
+  session_id: string;
+
+  status: DocumentStatus;
+
+  sync_status: DocumentSyncStatus;
+
+  save_status: DocumentSaveStatus;
+
+  revision: number;
+
+  sequence: number;
+
+  last_saved_at?: string | null;
+
+  server_time: string;
+}
+
+/* ==========================================
+   Collaboration Error Codes
+========================================== */
+
+export type CollaborationErrorCode =
+  | "document_not_found"
+  | "document_already_exists"
+  | "document_locked"
+  | "document_archived"
+  | "document_too_large"
+  | "invalid_document"
+  | "invalid_update"
+  | "update_too_large"
+  | "invalid_state_vector"
+  | "invalid_cursor"
+  | "invalid_awareness"
+  | "unsupported_language"
+  | "unsupported_update_format"
+  | "permission_denied"
+  | "session_not_active"
+  | "session_ended"
+  | "sync_failed"
+  | "sync_timeout"
+  | "save_failed"
+  | "save_timeout"
+  | "recovery_failed"
+  | "rate_limit_exceeded"
+  | "cache_capacity_exceeded"
+  | "service_unavailable"
+  | "internal_error";
+
+/* ==========================================
+   Collaboration Error Response
+========================================== */
+
+export interface CollaborationErrorResponse {
+  code: CollaborationErrorCode;
+
+  message: string;
+
+  document_id?: string | null;
+
+  client_update_id?: string | null;
+
+  recoverable: boolean;
+
+  server_time: string;
+}
+
+/* ==========================================
+   Collaboration WebSocket Events
+========================================== */
+
+export const COLLABORATION_EVENTS = Object.freeze({
+  SYNC_REQUEST: "code.sync_request",
+
+  SYNC_RESPONSE: "code.sync_response",
+
+  SYNC_CHUNK: "code.sync_chunk",
+
+  UPDATE: "code.update",
+
+  UPDATE_ACK: "code.update_ack",
+
+  CURSOR_UPDATE: "code.cursor_update",
+
+  PRESENCE: "code.presence",
+
+  ERROR: "code.error",
+} as const);
+
+export type CollaborationEventType =
+  (typeof COLLABORATION_EVENTS)[keyof typeof COLLABORATION_EVENTS];
+
+/* ==========================================
+   Local Pending Update
+========================================== */
+
+export interface PendingCodeUpdate {
+  clientUpdateId: string;
+
+  update: Uint8Array;
+
+  baseRevision: number;
+
+  createdAt: number;
+
+  retryCount: number;
+}
+
+/* ==========================================
+   Local Editor Statistics
+========================================== */
+
+export interface EditorStatistics {
+  characters: number;
+
+  lines: number;
+
+  bytes: number;
+}
+
+/* ==========================================
+   Calculate Editor Statistics
+========================================== */
+
+export function getEditorStatistics(
+  content: string,
+): EditorStatistics {
+  const normalized = content
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+
+  return {
+    characters: Array.from(content).length,
+
+    lines: normalized.split("\n").length,
+
+    bytes: new TextEncoder().encode(content).byteLength,
+  };
+}
+
+========== src/types/editor.ts ==========
+
+
+import type {
+  EditorLanguage,
+  EditorStatistics,
+  CursorPosition,
+} from "./collaboration";
+
+/* ==========================================
+   Editor Configuration
+========================================== */
+
+export const EDITOR_UI_CONFIG = Object.freeze({
+  MIN_FONT_SIZE: 10,
+
+  MAX_FONT_SIZE: 24,
+
+  DEFAULT_FONT_SIZE: 14,
+
+  FONT_SIZE_STEP: 1,
+
+  DEFAULT_WORD_WRAP: false,
+
+  DEFAULT_MINIMAP: false,
+});
+
+/* ==========================================
+   Editor Preferences
+========================================== */
+
+export interface EditorPreferences {
+  fontSize: number;
+
+  wordWrap: boolean;
+
+  showMinimap: boolean;
+}
+
+/* ==========================================
+   Default Editor Preferences
+========================================== */
+
+export const DEFAULT_EDITOR_PREFERENCES:
+  Readonly<EditorPreferences> = Object.freeze({
+    fontSize: EDITOR_UI_CONFIG.DEFAULT_FONT_SIZE,
+
+    wordWrap: EDITOR_UI_CONFIG.DEFAULT_WORD_WRAP,
+
+    showMinimap: EDITOR_UI_CONFIG.DEFAULT_MINIMAP,
+  });
+
+/* ==========================================
+   Toolbar Connection Status
+========================================== */
+
+export type EditorToolbarConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "disconnected"
+  | "error";
+
+/* ==========================================
+   Toolbar Synchronization Status
+========================================== */
+
+export type EditorToolbarSyncStatus =
+  | "idle"
+  | "syncing"
+  | "synced"
+  | "out_of_sync"
+  | "error";
+
+/* ==========================================
+   Toolbar Save Status
+========================================== */
+
+export type EditorToolbarSaveStatus =
+  | "idle"
+  | "saving"
+  | "saved"
+  | "unsaved"
+  | "error";
+
+/* ==========================================
+   Editor Toolbar Properties
+========================================== */
+
+export interface EditorToolbarProps {
+  fileName: string;
+
+  language: EditorLanguage;
+
+  preferences: EditorPreferences;
+
+  connectionStatus: EditorToolbarConnectionStatus;
+
+  syncStatus: EditorToolbarSyncStatus;
+
+  saveStatus: EditorToolbarSaveStatus;
+
+  onlineCount: number;
+
+  readOnly?: boolean;
+
+  isLoading?: boolean;
+
+  isSaving?: boolean;
+
+  isDownloading?: boolean;
+
+  isFullscreen?: boolean;
+
+  hasPendingUpdates?: boolean;
+
+  canSave?: boolean;
+
+  canDownload?: boolean;
+
+  canViewSnapshots?: boolean;
+
+  className?: string;
+
+  onSave?: () => void;
+
+  onDownload?: () => void;
+
+  onViewSnapshots?: () => void;
+
+  onResynchronize?: () => void;
+
+  onFontSizeChange?: (
+    fontSize: number,
+  ) => void;
+
+  onWordWrapChange?: (
+    enabled: boolean,
+  ) => void;
+
+  onMinimapChange?: (
+    enabled: boolean,
+  ) => void;
+
+  onFullscreenToggle?: () => void;
+
+  onResetPreferences?: () => void;
+}
+
+/* ==========================================
+   Normalize Editor Font Size
+========================================== */
+
+export function normalizeEditorFontSize(
+  fontSize: number,
+): number {
+  if (!Number.isFinite(fontSize)) {
+    return EDITOR_UI_CONFIG.DEFAULT_FONT_SIZE;
+  }
+
+  return Math.min(
+    EDITOR_UI_CONFIG.MAX_FONT_SIZE,
+
+    Math.max(
+      EDITOR_UI_CONFIG.MIN_FONT_SIZE,
+
+      Math.round(fontSize),
+    ),
+  );
+}
+
+/* ==========================================
+   Normalize Editor Preferences
+========================================== */
+
+export function normalizeEditorPreferences(
+  preferences: Partial<EditorPreferences>,
+): EditorPreferences {
+  return {
+    fontSize: normalizeEditorFontSize(
+      preferences.fontSize ??
+        DEFAULT_EDITOR_PREFERENCES.fontSize,
+    ),
+
+    wordWrap:
+      typeof preferences.wordWrap === "boolean"
+        ? preferences.wordWrap
+        : DEFAULT_EDITOR_PREFERENCES.wordWrap,
+
+    showMinimap:
+      typeof preferences.showMinimap === "boolean"
+        ? preferences.showMinimap
+        : DEFAULT_EDITOR_PREFERENCES.showMinimap,
+  };
+}
+
+/* ==========================================
+   Editor Encoding
+========================================== */
+
+export type EditorEncoding = "UTF-8";
+
+/* ==========================================
+   Editor Line Ending
+========================================== */
+
+export type EditorLineEnding =
+  | "LF"
+  | "CRLF";
+
+/* ==========================================
+   Editor Status Bar Properties
+========================================== */
+
+export interface EditorStatusBarProps {
+  language: EditorLanguage;
+
+  statistics: EditorStatistics;
+
+  cursorPosition?: CursorPosition | null;
+
+  selectionLength?: number;
+
+  encoding?: EditorEncoding;
+
+  lineEnding?: EditorLineEnding;
+
+  revision: number;
+
+  sequence?: number;
+
+  pendingCount: number;
+
+  syncStatus: EditorToolbarSyncStatus;
+
+  syncProgress?: number;
+
+  connectionStatus: EditorToolbarConnectionStatus;
+
+  saveStatus: EditorToolbarSaveStatus;
+
+  lastSavedAt?: string | null;
+
+  readOnly?: boolean;
+
+  isLoading?: boolean;
+
+  className?: string;
+}
+
+/* ==========================================
+   Normalize Status Bar Count
+========================================== */
+
+export function normalizeEditorCount(
+  value: number,
+): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    return 0;
+  }
+
+  return value;
+}
+
+/* ==========================================
+   Normalize Synchronization Progress
+========================================== */
+
+export function normalizeEditorProgress(
+  progress: number,
+): number {
+  if (!Number.isFinite(progress)) {
+    return 0;
+  }
+
+  return Math.min(
+    100,
+
+    Math.max(
+      0,
+
+      Math.round(progress),
+    ),
+  );
+}

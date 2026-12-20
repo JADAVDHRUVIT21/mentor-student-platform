@@ -426,6 +426,20 @@ class WebRTCEventHandler:
                     {} if data is None else data,
                 )
 
+                if event_type == Event.WEBRTC_CONFIGURATION_REQUEST:
+                    configuration = await webrtc_service.get_configuration(
+                        connection,
+                    )
+
+                    await self._send(
+                        connection,
+                        Event.WEBRTC_CONFIGURATION,
+                        configuration,
+                        request_id=request_id,
+                    )
+
+                    return
+
                 # ==============================
                 # Dispatch Authorized Event
                 # ==============================

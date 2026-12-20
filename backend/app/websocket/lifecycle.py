@@ -1,35 +1,24 @@
 import asyncio
 import logging
-
 from datetime import datetime, timezone
 from uuid import UUID
 
 from app.chat.constants import CHAT_TYPING_CLEANUP_INTERVAL_SECONDS
 from app.chat.typing import chat_typing_service
-
 from app.db.database import AsyncSessionLocal
-
 from app.models.session import SessionStatus
 from app.models.session_event import SessionEventType
-
-from app.services.session_service import session_service
 from app.services.session_lifecycle_service import (
     session_lifecycle_service,
 )
-
-from app.websocket.connection import WebSocketConnection
-
-from app.websocket.manager import websocket_manager
-
-from app.websocket.events import websocket_event_service
-
-from app.websocket.presence import websocket_presence_service
-
+from app.services.session_service import session_service
 from app.websocket.constants import (
-    WebSocketCloseCode,
     RoomState,
+    WebSocketCloseCode,
 )
-
+from app.websocket.events import websocket_event_service
+from app.websocket.manager import websocket_manager
+from app.websocket.presence import websocket_presence_service
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +31,7 @@ ROOM_LIFECYCLE_CHECK_INTERVAL_SECONDS = 1
 
 ROOM_DATABASE_CHECK_INTERVAL_SECONDS = 5
 
-ROOM_DATABASE_TIMEOUT_SECONDS = 5
+ROOM_DATABASE_TIMEOUT_SECONDS = 15
 
 
 TERMINAL_SESSION_STATUSES = frozenset({
@@ -450,18 +439,13 @@ class WebSocketRoomLifecycleService:
 
             logger.warning(
                 "Room lifecycle verification failed: "
-                "session=%s error=%s",
+                "session=%s error=%s; keeping the room open "
+                "until the database can be checked again.",
                 session_id,
                 type(exc).__name__,
             )
 
-            await self.close_session_room(
-                session_id=session_id,
-                reason="session_verification_failed",
-                close_code=WebSocketCloseCode.TRY_AGAIN_LATER,
-            )
-
-            return True
+            return False
 
         if session_status is None:
 
@@ -627,9 +611,9 @@ class WebSocketRoomLifecycleService:
 
     async def webrtc_cleanup_loop(self) -> None:
         from app.webrtc.constants import WEBRTC_STATE_CLEANUP_INTERVAL_SECONDS
-        from app.webrtc.state import webrtc_state_manager
-        from app.webrtc.service import webrtc_service
         from app.webrtc.handlers import webrtc_event_handler
+        from app.webrtc.service import webrtc_service
+        from app.webrtc.state import webrtc_state_manager
         from app.websocket.constants import WebSocketEventType
 
         while self._stop_event is not None and not self._stop_event.is_set():

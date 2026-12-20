@@ -1038,6 +1038,9 @@ export function MentorAvailabilityPage() {
 
       <AvailabilityFormDialog
         isOpen={form !== null}
+        existingAvailabilitySlots={
+          availability.availabilitySlots
+        }
         availability={
           form?.mode === "edit"
             ? form.availability

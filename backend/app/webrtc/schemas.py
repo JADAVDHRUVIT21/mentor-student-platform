@@ -158,6 +158,10 @@ class WebRTCSessionDescription(WebRTCBaseSchema):
 # Call Ready Request
 # ==========================================
 
+class WebRTCConfigurationRequest(WebRTCBaseSchema):
+    pass
+
+
 class WebRTCReadyRequest(WebRTCBaseSchema):
 
     audio_enabled: StrictBool = False

@@ -42,6 +42,10 @@ import { queryKeys } from "../lib/queryKeys";
 import { QUERY_CONFIG } from "../lib/queryClient";
 
 import { normalizeApiError } from "../utils/apiError";
+import {
+  validateAvailabilityStartTime,
+  validateAvailabilitySchedule,
+} from "../utils/availabilitySchedule";
 
 // ============================================================
 // CONFIGURATION
@@ -154,39 +158,6 @@ function isValidDate(value: string): boolean {
     Number.isFinite(date.getTime()) &&
     date.toISOString().slice(0, 10) === value
   );
-}
-
-// ============================================================
-// SCHEDULE VALIDATION
-// ============================================================
-
-function validateSchedule(
-  startTime: string,
-  endTime?: string | null,
-): void {
-  const start = Date.parse(startTime);
-
-  if (!Number.isFinite(start)) {
-    throw new Error("Please select a valid start time.");
-  }
-
-  if (start <= Date.now()) {
-    throw new Error("The start time must be in the future.");
-  }
-
-  if (endTime !== undefined && endTime !== null) {
-    const end = Date.parse(endTime);
-
-    if (!Number.isFinite(end)) {
-      throw new Error("Please select a valid end time.");
-    }
-
-    if (end <= start) {
-      throw new Error(
-        "The end time must be after the start time.",
-      );
-    }
-  }
 }
 
 // ============================================================
@@ -453,7 +424,7 @@ export function useMentorAvailability() {
 
       switch (variables.action) {
         case "create": {
-          validateSchedule(
+          validateAvailabilitySchedule(
             variables.payload.start_time,
             variables.payload.end_time,
           );
@@ -494,7 +465,16 @@ export function useMentorAvailability() {
               existingSlot?.end_time;
 
             if (startTime) {
-              validateSchedule(startTime, endTime);
+              if (endTime) {
+                validateAvailabilitySchedule(
+                  startTime,
+                  endTime,
+                );
+              } else {
+                validateAvailabilityStartTime(
+                  startTime,
+                );
+              }
             }
           }
 

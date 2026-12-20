@@ -1,7 +1,6 @@
 
 import asyncio
 import logging
-
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import TypeVar
@@ -10,36 +9,31 @@ from uuid import UUID
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.database import AsyncSessionLocal
-
 from app.chat.constants import (
-    ChatErrorCode,
-    ChatProgrammingLanguage,
+    CHAT_CODE_SNIPPETS_ENABLED,
     CHAT_ENABLED,
     CHAT_HISTORY_ENABLED,
     CHAT_HISTORY_TIMEOUT_SECONDS,
-    CHAT_CODE_SNIPPETS_ENABLED,
     CHAT_TYPING_INDICATORS_ENABLED,
+    ChatErrorCode,
+    ChatProgrammingLanguage,
 )
-
+from app.chat.repository import chat_repository
 from app.chat.schemas import (
     ChatHistoryQueryParams,
     ChatHistoryResponse,
+    ChatMessageResponse,
+    ChatStatisticsResponse,
+    ChatStatusResponse,
     ChatSyncRequest,
     ChatSyncResponse,
-    ChatMessageResponse,
-    ChatStatusResponse,
-    ChatStatisticsResponse,
 )
-
-from app.chat.repository import chat_repository
-
 from app.chat.service import (
     AuthorizedChatSession,
     ChatServiceError,
     chat_service,
 )
-
+from app.db.database import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +115,7 @@ class ChatHistoryService:
         *,
         session_id: UUID,
         user_id: UUID,
+        load_relationships: bool = False,
     ) -> AuthorizedChatSession:
 
         self.ensure_enabled()
@@ -129,7 +124,8 @@ class ChatHistoryService:
             db=db,
             session_id=session_id,
             user_id=user_id,
-            lock=True,
+            lock=False,
+            load_relationships=load_relationships,
         )
 
         chat_service.ensure_history_access(
@@ -542,6 +538,7 @@ class ChatHistoryService:
                     db=db,
                     session_id=session_id,
                     user_id=user_id,
+                    load_relationships=True,
                 )
             )
 

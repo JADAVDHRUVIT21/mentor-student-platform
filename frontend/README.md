@@ -1,75 +1,27 @@
-# React + TypeScript + Vite
+# Mentor Student Platform frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React, TypeScript, Vite, Tailwind CSS, and TanStack Query client for the Mentor Student Platform.
 
-Currently, two official plugins are available:
+## Local development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```powershell
+Set-Location D:\mentor-student-platform\frontend
+npm ci
+Copy-Item .env.example .env
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+The default environment connects to the API at `http://127.0.0.1:8000` and the session WebSocket at `ws://127.0.0.1:8000/api/v1/ws`, matching the backend's IPv4 loopback development command. Local `localhost` overrides are normalized to IPv4 during development. Set `VITE_BACKEND_URL`, `VITE_API_BASE_URL`, and `VITE_WS_BASE_URL` in `.env` when using a different local backend. Production requires HTTPS and WSS. Never place server credentials in frontend `VITE_*` settings.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+For local development without confirmation emails, set `APP_ENV=development`, provide the development project's server-only `SUPABASE_SECRET_KEY` in `backend/.env`, and set `DEV_AUTO_CONFIRM_SIGNUP=true`. The backend creates an email-confirmed account through Supabase's admin API, then the frontend signs in and opens the selected role's dashboard. This setting is rejected outside development; never expose the secret key in frontend `VITE_*` settings. Keep production signup and email confirmation enabled.
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## Validation and build
 
+```powershell
+npx tsc -b --force
+npx vitest run
+npm run lint
+npm run build
 ```
+
+The authenticated session workspace loads as a separate route chunk; Monaco and call-related code are loaded with that workspace. Use `npm run preview` after a production build to verify route fallback, editor workers, and lazy chunks in a browser.

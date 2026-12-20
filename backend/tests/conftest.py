@@ -9,6 +9,11 @@ os.environ.setdefault(
 )
 
 os.environ.setdefault(
+    "DEV_AUTO_CONFIRM_SIGNUP",
+    "false",
+)
+
+os.environ.setdefault(
     "DEBUG",
     "false",
 )

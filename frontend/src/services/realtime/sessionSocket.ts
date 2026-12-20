@@ -48,6 +48,7 @@ const CLIENT_EVENTS = new Set([
   "webrtc.offer",
   "webrtc.answer",
   "webrtc.ice_candidate",
+  "webrtc.configuration_request",
   "webrtc.ready",
   "webrtc.hangup",
   "webrtc.connection_state",

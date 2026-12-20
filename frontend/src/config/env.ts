@@ -62,6 +62,10 @@ function getUrl(
     throw new Error("Invalid application endpoint URL.");
   }
 
+  if (import.meta.env.DEV && url.hostname === "localhost") {
+    url.hostname = "127.0.0.1";
+  }
+
   return url.toString().replace(/\/+$/, "");
 }
 
@@ -78,7 +82,7 @@ const appEnvironment = getString(
 
 const backendUrl = getUrl(
   variables.VITE_BACKEND_URL,
-  "http://localhost:8000",
+  "http://127.0.0.1:8000",
   ["http:", "https:"],
 );
 

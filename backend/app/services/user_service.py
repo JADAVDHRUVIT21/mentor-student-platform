@@ -25,6 +25,57 @@ logger = logging.getLogger(__name__)
 class UserService:
 
     # ==========================================
+    # Create Account Profile at Registration
+    # ==========================================
+
+    async def create_registered_user(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        full_name: str,
+        email: str,
+        role: str,
+    ) -> User:
+
+        existing_user = await self.get_user_by_id(
+            db=db,
+            user_id=user_id,
+        )
+
+        if existing_user is not None:
+            return existing_user
+
+        user = User(
+            id=user_id,
+            full_name=full_name,
+            email=email.strip().lower(),
+            role=UserRole(role).value,
+            is_active=True,
+        )
+
+        db.add(user)
+
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+
+            existing_user = await self.get_user_by_id(
+                db=db,
+                user_id=user_id,
+            )
+
+            if existing_user is not None:
+                return existing_user
+
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Unable to create the account profile.",
+            )
+
+        return user
+
+    # ==========================================
     # Get User by ID
     # ==========================================
 
